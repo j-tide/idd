@@ -137,6 +137,80 @@ assert.equal(state.lastSnapshotAt, 117);
                                 capture_output=True, text=True, timeout=8)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    @unittest.skipUnless(shutil.which("node"), "Node is required for board receipt UI checks")
+    def test_receipt_display_uses_browser_arrival_time_and_only_flashes_for_snapshots(self):
+        display = BOARD_HTML[BOARD_HTML.index("      function updateHeartbeatTime()"):BOARD_HTML.index("      function parseStage(")]
+        handlers = BOARD_HTML[BOARD_HTML.index("      function stopStream()"):BOARD_HTML.index("      function handleActionClick(")]
+        clock = BOARD_HTML[BOARD_HTML.index("      function formatClock("):BOARD_HTML.index("      function showToast(")]
+        harness = r"""
+const assert = require("node:assert/strict");
+const initial = { generated_at: 123, repos: [], warnings: [] };
+const state = { snapshot: initial, receivedSnapshots: 0, lastSnapshotAt: 0, lastHeartbeatAt: 0,
+                streamStatus: "connecting", statusPopoverOpen: false };
+let now = 1700000000000, reduced = false, flashes = 0, english = false;
+Date.now = () => now;
+const fields = new Map();
+const document = {hidden:false, getElementById(id) {
+  if (!fields.has(id)) fields.set(id, {textContent:"", animate() { flashes++; }});
+  return fields.get(id);
+}};
+const field = id => document.getElementById(id).textContent;
+function isEn() { return english; }
+function tr(zh, en) { return english ? en : zh; }
+function prefersReducedMotion() { return reduced; }
+function updateActivityTimes() {}
+function syncHeaderControls() {}
+function showToast() {}
+const fetch = async () => ({ok:true, json:async () => initial});
+function applySnapshot(snap) { state.snapshot = snap; return !snap.older; }
+class EventSource {
+  constructor() {}
+  addEventListener(type, cb) { this[type] = cb; }
+  close() {}
+}
+"""
+        checks = r"""
+(async () => {
+  connectStream();
+  const source = state.stream;
+  source.onopen();
+  assert.equal(field("connection-label"), "已连接");
+  assert.equal(field("snapshot-receipt"), "已收 0 次 · 等待首份数据");
+  source.snapshot({data: JSON.stringify(initial)});
+  const firstClock = formatClock(now / 1000);
+  const firstReceipt = "已收 1 次 · 最近接收 " + firstClock;
+  assert.equal(field("snapshot-receipt"), firstReceipt);
+  assert.equal(flashes, 1);
+
+  now += 10000;
+  source.heartbeat();
+  assert.equal(field("snapshot-receipt"), firstReceipt);
+  assert.equal(field("heartbeat-at"), ""); // Closed detail has no DOM updates.
+  state.statusPopoverOpen = true; updateConnectionBadge(); updateHeartbeatTime();
+  assert.equal(field("stream-last"), firstClock + " · 首份快照");
+  assert.equal(field("heartbeat-at"), formatClock(now / 1000));
+  now += 10000;
+  source.heartbeat();
+  assert.equal(field("heartbeat-at"), formatClock(now / 1000));
+  await fetchSnapshot(true);
+  await fetchSnapshot(false);
+  updateConnectionBadge();
+  assert.equal(field("snapshot-receipt"), firstReceipt);
+  assert.equal(flashes, 1);
+
+  reduced = true; english = true;
+  now += 1000;
+  source.snapshot({data:'{"older":true}'}); // Delivered even if a newer view is already displayed.
+  assert.equal(field("snapshot-receipt"), "2 received · Last received " + formatClock(now / 1000));
+  assert.equal(field("stream-count"), "2");
+  assert.ok(field("stream-last").endsWith(" · Update"));
+  assert.equal(flashes, 1);
+})().catch(err => { console.error(err); process.exitCode = 1; });
+"""
+        result = subprocess.run(["node", "-"], input=harness + clock + display + handlers + checks,
+                                capture_output=True, text=True, timeout=8)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_shared_http_stream_deduplicates_and_recovers(self):
         clock = 100
         stage = "运行中"

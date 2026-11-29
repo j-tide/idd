@@ -71,7 +71,7 @@ IDD connects three lightweight pieces into a single loop that you drive with nat
   <tr>
     <td width="50%" valign="top">
       <h3>Low-Overhead Engine · Zero-Flicker Motion</h3>
-      The board shows cached cards on reload and a skeleton on the first visit. Visible tabs share one local sampler over <strong>SSE</strong>. Cards update in place when a worktree, task, or CI result changes. Paused and hidden tabs disconnect and receive the latest snapshot on return. Local sampling follows worktree activity. GitHub/GitLab results are cached for 30 seconds by default, configurable with <code>--forge-ttl</code>.
+      The board shows cached cards on reload and a skeleton on the first visit. Visible tabs share one local sampler over <strong>SSE</strong>. Cards update in place when a worktree, task, or CI result changes. The status button shows how many SSE snapshots this page has received and the local time of the last one. Open it to see the last idle heartbeat and platform status, pause updates, or sync manually. Paused and hidden tabs disconnect and receive the latest snapshot on return. Local sampling follows worktree activity. GitHub/GitLab results are cached for 30 seconds by default, configurable with <code>--forge-ttl</code>.
     </td>
     <td width="50%" valign="top">
       <h3>Global Auto-Merge · 2-Round CI Self-Healing</h3>

@@ -541,6 +541,7 @@
     }
 
     .ws-header {
+      position: relative;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -743,26 +744,18 @@
       border-color: rgba(251, 191, 36, 0.55);
       color: var(--amber);
     }
-    .setup-badge-cnt {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      min-width: 16px;
-      height: 16px;
-      padding: 0 4px;
-      border-radius: 999px;
-      font-size: 10.5px;
-      font-weight: 700;
-      background: var(--amber);
-      color: #111827;
-    }
-
     .ws-controls {
       display: flex;
       align-items: center;
+      justify-content: flex-end;
+      margin-inline-start: auto;
       flex-wrap: wrap;
       gap: 7px;
-      flex-shrink: 0;
+      min-width: 0;
+      max-width: 100%;
+    }
+    @media (min-width: 1001px) {
+      .ws-controls .sb-search { width: clamp(150px, 14vw, 224px); }
     }
 
     .btn {
@@ -829,121 +822,30 @@
       position: relative;
       display: inline-flex;
       align-items: center;
-      height: 30px;
-      padding: 0 3px;
-      gap: 2px;
-      border-radius: var(--radius-sm);
-      background: var(--bg-card);
-      border: 1px solid var(--border);
+      flex-wrap: wrap;
+      gap: 6px;
+      min-width: 0;
+      max-width: 100%;
     }
-    .status-cluster.is-err { border-color: rgba(248, 113, 113, 0.36); }
-    .status-cluster-live {
-      display: inline-flex;
-      align-items: center;
-      gap: 2px;
+    .status-cluster :is(button, summary):focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
     }
-    .status-cluster-sep {
-      width: 1px;
-      height: 14px;
-      background: var(--border);
-      margin: 0 2px;
-      flex-shrink: 0;
-    }
-    .cluster-icon-btn {
-      appearance: none;
-      width: 24px;
-      height: 24px;
-      padding: 0;
-      border: 1px solid transparent;
-      border-radius: 6px;
-      background: transparent;
-      color: var(--text-dim);
-      cursor: pointer;
-      display: inline-grid;
-      place-items: center;
-      transition:
-        background-color var(--dur-micro) var(--ease-standard),
-        color var(--dur-micro) var(--ease-standard),
-        border-color var(--dur-micro) var(--ease-standard),
-        transform var(--dur-press) var(--ease-standard);
-    }
-    .cluster-icon-btn:hover { background: var(--bg-tile); color: var(--text); }
-    .cluster-icon-btn:active:not(:disabled) { transform: scale(var(--press-scale-sm)); }
-    .cluster-icon-btn.is-paused {
-      background: var(--amber-soft);
-      border-color: rgba(251, 191, 36, 0.32);
-      color: var(--amber);
-    }
-    .forge-status-group {
-      display: inline-flex;
-      align-items: center;
-      gap: 2px;
-    }
+    #setup-btn { border-color: var(--border); background: var(--bg-card); }
+    .forge-status-group { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+    .forge-status-group[hidden], .forge-status-btn[hidden] { display: none; }
     .forge-status-btn {
-      appearance: none;
-      height: 24px;
-      padding: 0 7px;
-      border-radius: 6px;
-      border: 1px solid transparent;
-      background: transparent;
-      color: var(--text-dim);
-      font-size: 11.5px;
-      font-weight: 530;
-      cursor: pointer;
       display: inline-flex;
       align-items: center;
       gap: 5px;
-      white-space: nowrap;
-      transition:
-        background-color var(--dur-micro) var(--ease-standard),
-        color var(--dur-micro) var(--ease-standard),
-        border-color var(--dur-micro) var(--ease-standard),
-        opacity var(--dur-micro) var(--ease-standard),
-        transform var(--dur-press) var(--ease-standard);
-    }
-    .forge-status-btn:hover,
-    .forge-status-btn.is-open { background: var(--bg-tile); color: var(--text); }
-    .forge-status-btn:active:not(:disabled) { transform: scale(var(--press-scale-sm)); }
-    .forge-status-btn.is-open { border-color: var(--border-strong); }
-    .forge-status-btn.is-gitlab svg { color: #fb923c; }
-    html[data-theme="light"] .forge-status-btn.is-gitlab svg { color: #c2410c; }
-    .forge-status-dot {
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
-      flex-shrink: 0;
-      background: var(--text-faint);
-    }
-    .forge-status-btn.is-connected .forge-status-dot { background: var(--green); }
-    .forge-status-btn.is-connected { color: var(--text); }
-    .forge-status-btn.is-syncing .forge-status-dot { background: var(--accent); animation: pulse 1.2s infinite; }
-    .forge-status-btn.is-syncing { color: var(--text); }
-    .forge-status-btn.is-auth .forge-status-dot,
-    .forge-status-btn.is-partial .forge-status-dot { background: var(--amber); }
-    .forge-status-btn.is-auth,
-    .forge-status-btn.is-partial {
-      background: var(--amber-soft);
-      border-color: rgba(251, 191, 36, 0.24);
+      min-height: 30px;
+      padding: 0 8px;
       color: var(--amber);
-    }
-    .forge-status-btn.is-error .forge-status-dot { background: var(--red); }
-    .forge-status-btn.is-error {
-      background: var(--red-soft);
-      border-color: rgba(248, 113, 113, 0.28);
-      color: var(--red);
-    }
-    .forge-status-btn.is-local .forge-status-dot { background: var(--text-faint); }
-    .forge-status-btn.is-unconfigured { opacity: 0.68; }
-    .forge-status-btn.is-unconfigured:hover,
-    .forge-status-btn.is-unconfigured.is-open { opacity: 1; }
-    .forge-status-btn.is-unconfigured .forge-status-dot {
-      background: transparent;
-      border: 1.5px solid var(--text-faint);
-    }
-    .forge-status-state {
-      font-size: 10.5px;
-      font-weight: 600;
-      opacity: 0.92;
+      background: var(--amber-soft);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      font-size: 11.5px;
+      cursor: pointer;
     }
     .status-popover {
       position: absolute;
@@ -951,6 +853,9 @@
       right: 0;
       width: 360px;
       max-width: calc(100vw - 24px);
+      max-height: min(68dvh, 560px);
+      overflow-y: auto;
+      overscroll-behavior: contain;
       z-index: 95;
       background: var(--bg-solid);
       backdrop-filter: var(--glass-blur);
@@ -992,42 +897,50 @@
       font-size: 11.5px;
       color: var(--text-dim);
     }
-    .status-pop-live {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      font-weight: 580;
-      color: var(--text);
+    #connection-title { margin: 0; font-size: 13px; color: var(--text); }
+    #connection-title:focus { outline: none; box-shadow: none; }
+    #close-status { width: 25px; height: 25px; }
+    #snapshot-receipt {
+      border-inline-start: 1px solid var(--border);
+      padding: 1px 4px 1px 8px;
+      border-radius: 3px;
+      color: var(--text-dim);
+      font-variant-numeric: tabular-nums;
     }
-    #snapshot-receipt { padding: 1px 4px; border-radius: 4px; white-space: nowrap; }
-    .stream-facts { display: grid; grid-template-columns: auto 1fr; gap: 5px 12px; margin: 0; font-size: 12px; }
+    .stream-facts { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 5px 12px; margin: 0; font-size: 12px; }
     .stream-facts dt { color: var(--text-dim); }
-    .stream-facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
-    .status-pop-card {
-      padding: 9px 11px;
-      border-radius: 10px;
-      background: var(--bg-well);
-      border: 1px solid var(--border-subtle);
-      display: flex;
-      flex-direction: column;
-      gap: 7px;
-      transition: border-color var(--dur-fast) var(--ease-standard), background-color var(--dur-fast) var(--ease-standard);
-    }
-    .status-pop-card.is-focus { border-color: var(--accent-ring); }
+    .stream-facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+    .status-pop-card { min-width: 0; }
     .status-pop-card-hdr {
       display: flex;
       align-items: center;
-      justify-content: space-between;
       gap: 8px;
+      min-height: 30px;
+      list-style: none;
+      cursor: pointer;
     }
+    .status-pop-card-hdr::-webkit-details-marker { display: none; }
+    .status-pop-card-hdr::after {
+      content: "";
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      border-right: 1px solid var(--text-dim);
+      border-bottom: 1px solid var(--text-dim);
+      transform: rotate(-45deg);
+    }
+    .status-pop-card[open] > summary::after { transform: rotate(45deg); }
     .status-pop-plat {
       display: inline-flex;
       align-items: center;
-      gap: 7px;
+      flex: 1;
+      gap: 6px;
       font-size: 12.5px;
-      font-weight: 620;
       color: var(--text);
     }
+    .status-pop-plat .num { font-size: 11px; color: var(--text-dim); }
+    .platform-host-body { margin: 5px 0; }
+    .platform-host-body .host-url-link { min-width: 0; overflow-wrap: anywhere; }
     .status-pop-hosts {
       display: flex;
       flex-direction: column;
@@ -1080,40 +993,37 @@
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      padding-top: 2px;
+      border-top: 1px solid var(--border-subtle);
+      padding-top: 9px;
+      flex-wrap: wrap;
     }
-    @media (max-width: 960px) {
-      .status-cluster .live-clock,
-      .status-cluster .live-sep { display: none; }
-      .forge-status-state { display: none; }
-    }
-
+    #sync-btn kbd { font-size: 10px; font-family: var(--mono); color: var(--text-faint); }
     .live-pill {
       display: inline-flex;
+      flex-wrap: wrap;
       align-items: center;
       gap: 6px;
-      height: 30px;
-      padding: 0 10px;
+      min-height: 32px;
+      max-width: 100%;
+      padding: 4px 8px;
       border-radius: var(--radius-sm);
-      font-size: 11.5px;
-      font-weight: 500;
+      font: inherit;
+      font-size: 12px;
+      font-weight: 540;
+      color: var(--text);
       background: var(--bg-card);
       border: 1px solid var(--border);
-      color: var(--text-dim);
+      cursor: pointer;
     }
-    .status-cluster .live-pill {
-      height: 24px;
-      padding: 0 7px;
-      border: 0;
-      background: transparent;
-      border-radius: 6px;
+    .live-pill:hover, .live-pill[aria-expanded="true"] { border-color: var(--accent-ring); }
+    .live-pill.is-live .dot-pulse { background: var(--green); box-shadow: 0 0 0 2px var(--green-soft); }
+    .live-pill.is-loading .dot-pulse { background: var(--accent); }
+    .live-pill.is-err .dot-pulse { background: var(--amber); }
+    .dot-pulse { width: 6px; height: 6px; border-radius: 50%; background: var(--text-faint); flex-shrink: 0; }
+    @media (max-width: 1000px) {
+      .status-cluster { position: static; }
+      .status-popover { right: 10px; max-width: calc(100% - 20px); }
     }
-    .live-pill.is-live .dot-pulse { background: var(--green); box-shadow: 0 0 0 2px rgba(52, 211, 153, 0.22); }
-    .live-pill.is-loading .dot-pulse { background: var(--accent); animation: pulse 1.2s infinite; }
-    .live-pill.is-loading { border-color: var(--accent-ring); color: var(--text); }
-    .live-pill.is-local .dot-pulse { background: var(--text-faint); }
-    .live-pill.is-err { color: var(--red); border-color: rgba(248, 113, 113, 0.32); }
-    .dot-pulse { width: 6px; height: 6px; border-radius: 50%; background: var(--text-faint); }
     @keyframes pulse {
       0%, 100% { opacity: 1; }
       50% { opacity: 0.45; }
@@ -1145,6 +1055,7 @@
       gap: 8px;
     }
     @media (prefers-reduced-motion: reduce) {
+      .status-popover, .status-popover.open { transition: none; transform: none; }
       *, *::before, *::after {
         animation-duration: 0.01ms !important;
         animation-iteration-count: 1 !important;
@@ -2941,7 +2852,7 @@
       .sb-list .sb-item { width: auto; flex: 0 0 auto; }
     }
     @media (max-width: 600px) {
-      .ws-controls { width: 100%; }
+      .ws-controls { width: 100%; justify-content: flex-start; }
       .sb-search { flex: 1; min-width: 140px; }
       .stat-strip {
         flex-wrap: nowrap;
@@ -3046,20 +2957,35 @@
               </button>
             </div>
             <div id="status-cluster" class="status-cluster">
-              <div class="status-cluster-live">
-                <span id="conn-tag" class="live-pill is-loading">
-                  <span class="dot-pulse"></span>
-                  <span id="connection-label">连接中</span>
-                  <span id="snapshot-receipt" class="num">已收 0 次 · 等待首份数据</span>
-                </span>
-                <button id="pause-btn" class="cluster-icon-btn" type="button" title="暂停实时更新" aria-label="暂停实时更新"></button>
+              <button id="conn-tag" class="live-pill is-loading" type="button" aria-haspopup="dialog" aria-controls="forge-status-popover" aria-expanded="false">
+                <span class="dot-pulse" aria-hidden="true"></span><span id="connection-label">连接中</span>
+                <span id="snapshot-receipt" class="num">已收 0 次 · 等待首份数据</span>
+                <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+              <div id="forge-status-group" class="forge-status-group" hidden>
+                <button type="button" class="forge-status-btn" data-forge-status="github" aria-haspopup="dialog" aria-controls="forge-status-popover" aria-expanded="false" hidden></button>
+                <button type="button" class="forge-status-btn" data-forge-status="gitlab" aria-haspopup="dialog" aria-controls="forge-status-popover" aria-expanded="false" hidden></button>
               </div>
-              <span class="status-cluster-sep" aria-hidden="true"></span>
-              <div id="forge-status-group" class="forge-status-group"></div>
-              <div id="forge-status-popover" class="status-popover" role="dialog" aria-label="托管平台连接详情" aria-hidden="true"></div>
+              <button id="setup-btn" class="icon-btn" type="button" aria-label="引导与配置" title="引导与配置"></button>
+              <div id="forge-status-popover" class="status-popover" role="dialog" aria-labelledby="connection-title" aria-hidden="true" inert>
+                <div class="status-pop-hdr">
+                  <h3 id="connection-title" tabindex="-1" data-en="Connection details">连接详情</h3>
+                  <button id="close-status" class="icon-btn" type="button" data-popover-close aria-label="关闭"></button>
+                </div>
+                <dl class="stream-facts">
+                  <dt data-en="Board stream">看板推送</dt><dd id="stream-connection"></dd>
+                  <dt data-en="Snapshots received">本页已收快照</dt><dd id="stream-count">0</dd>
+                  <dt data-en="Last snapshot received">最近收到数据</dt><dd id="stream-last">—</dd>
+                  <dt data-en="Last idle heartbeat">最近空闲心跳</dt><dd id="heartbeat-at">—</dd>
+                </dl>
+                <details id="forge-detail-github" class="status-pop-card"><summary class="status-pop-card-hdr">GitHub</summary><div class="platform-host-body"></div></details>
+                <details id="forge-detail-gitlab" class="status-pop-card"><summary class="status-pop-card-hdr">GitLab</summary><div class="platform-host-body"></div></details>
+                <div class="status-pop-ftr">
+                  <button id="pause-btn" class="btn btn-xs" type="button"></button>
+                  <button id="sync-btn" class="btn btn-xs" type="button"></button>
+                </div>
+              </div>
             </div>
-            <button id="setup-btn" class="btn" type="button"></button>
-            <button id="sync-btn" class="btn btn-primary" type="button" title="快捷键 r"></button>
           </div>
         </header>
 
@@ -3182,7 +3108,7 @@
         cleanupRemovedKeys: {},
         cleanupResults: {},
         statusPopoverOpen: false,
-        statusPopoverForge: "",
+        statusTrigger: null,
         lastForgeStatusSig: "",
         lastTopAlertsSig: "",
         inspectorTab: "tasks",
@@ -3204,7 +3130,6 @@
         lastFocusBeforeModal: null,
         lastToastSig: "",
         lastToastTime: 0,
-        lastSetupBtnSig: "",
         lastPauseBtnSig: "",
         lastSyncBtnSig: "",
         lastViewsSig: "",
@@ -3471,10 +3396,17 @@
         }
         const stg = document.getElementById("sidebar-toggle");
         if (stg) stg.title = tr("收起 / 展开侧栏 ([)", "Toggle sidebar ([)");
-        const sy = document.getElementById("sync-btn");
-        if (sy) sy.title = tr("快捷键 r", "Shortcut r");
-        const fp = document.getElementById("forge-status-popover");
-        if (fp) fp.setAttribute("aria-label", tr("托管平台连接详情", "Forge connection details"));
+        const setup = document.getElementById("setup-btn");
+        setup.title = tr("引导与配置", "Setup & guide");
+        setup.setAttribute("aria-label", setup.title);
+        setup.innerHTML = icon("gear", 16);
+        const close = document.getElementById("close-status");
+        close.setAttribute("aria-label", tr("关闭连接详情", "Close connection details"));
+        close.innerHTML = icon("x", 14);
+        for (const el of document.querySelectorAll("#forge-status-popover [data-en]")) {
+          if (!el.dataset.zh) el.dataset.zh = el.textContent;
+          el.textContent = en ? el.dataset.en : el.dataset.zh;
+        }
         const ip = document.getElementById("inspector-panel");
         if (ip) ip.setAttribute("aria-label", tr("任务详情抽屉", "Task details drawer"));
       }
@@ -3565,19 +3497,19 @@
       function forgeStatusBadgeMeta(status) {
         switch (status) {
           case "connected":
-            return { cls: "is-connected", tone: "tone-success", shortText: "", longText: tr("已连接", "Connected") };
+            return { tone: "tone-success", longText: tr("已连接", "Connected") };
           case "syncing":
-            return { cls: "is-syncing", tone: "tone-info", shortText: tr("同步中", "Syncing"), longText: tr("同步中", "Syncing") };
+            return { tone: "tone-info", longText: tr("同步中", "Syncing") };
           case "auth_required":
-            return { cls: "is-auth", tone: "tone-warning", shortText: tr("待配置", "Auth"), longText: tr("待配置令牌", "Token Required") };
+            return { tone: "tone-warning", longText: tr("待配置令牌", "Token Required") };
           case "partial":
-            return { cls: "is-partial", tone: "tone-warning", shortText: tr("部分异常", "Partial"), longText: tr("部分仓库异常", "Partially Connected") };
+            return { tone: "tone-warning", longText: tr("部分仓库异常", "Partially Connected") };
           case "error":
-            return { cls: "is-error", tone: "tone-danger", shortText: tr("异常", "Error"), longText: tr("连接异常", "Connection Error") };
+            return { tone: "tone-danger", longText: tr("连接异常", "Connection Error") };
           case "local_only":
-            return { cls: "is-local", tone: "tone-muted", shortText: tr("仅本地", "Local"), longText: tr("仅本地模式", "Local-Only") };
+            return { tone: "tone-muted", longText: tr("仅本地模式", "Local-Only") };
           default:
-            return { cls: "is-unconfigured", tone: "tone-muted", shortText: tr("未配置", "Not set"), longText: tr("未配置", "Not Configured") };
+            return { tone: "tone-muted", longText: tr("未配置", "Not Configured") };
         }
       }
 
@@ -3593,72 +3525,27 @@
 
       function renderForgeStatus(force) {
         const groupEl = document.getElementById("forge-status-group");
-        const popEl = document.getElementById("forge-status-popover");
-        if (!groupEl || !popEl) return;
-
         const conns = resolveForgeConnections();
-        const snap = state.snapshot;
-        const localOnly = Boolean(snap && snap.local_only);
-        const sig = JSON.stringify({
-          c: conns,
-          po: state.statusPopoverOpen,
-          pf: state.statusPopoverForge,
-          lg: state.lang,
-          pa: state.paused,
-          lo: localOnly,
-          sv: state.authSavingHost
-        });
+        const localOnly = Boolean(state.snapshot && state.snapshot.local_only);
+        const sig = JSON.stringify([conns, state.lang, localOnly, state.statusPopoverOpen]);
         if (!force && sig === state.lastForgeStatusSig) return;
         state.lastForgeStatusSig = sig;
 
-        groupEl.innerHTML = ["github", "gitlab"].map((fg) => {
-          const info = conns[fg] || { forge: fg, label: fg === "github" ? "GitHub" : "GitLab", status: "unconfigured", hosts: [] };
+        for (const fg of ["github", "gitlab"]) {
+          const info = conns[fg];
+          const warn = groupEl.querySelector('[data-forge-status="' + fg + '"]');
+          const auth = info.auth_error_repos > 0 || (info.status === "auth_required" && info.total_repos > 0);
+          const failed = info.error_repos > 0 || info.status === "error";
+          warn.hidden = localOnly || !(failed || auth);
+          if (!warn.hidden) {
+            const label = info.label + (failed ? tr(" 同步异常", " sync issue") : tr(" 待授权", " needs authorization"));
+            if (warn.textContent !== label) warn.innerHTML = icon("alertTriangle", 12) + "<span>" + escapeHtml(label) + "</span>";
+          }
+          if (!state.statusPopoverOpen) continue;
           const meta = forgeStatusBadgeMeta(info.status);
-          const isOpen = state.statusPopoverOpen && (!state.statusPopoverForge || state.statusPopoverForge === fg);
-          const hosts = Array.isArray(info.hosts) ? info.hosts : [];
-          const primaryHost = hosts[0] || null;
-          const tipParts = [info.label + "：" + meta.longText];
-          if (primaryHost) {
-            const hostStr = String(primaryHost.host || primaryHost.api_base || "");
-            const whoStr = formatAuthSourceLabel(primaryHost.auth_source, primaryHost.username);
-            tipParts.push(hostStr + " (" + whoStr + ")");
-          }
-          if (Number(info.total_repos || 0) > 0) {
-            tipParts.push(tr("已连通仓库 ", "Connected repos ") + info.connected_repos + "/" + info.total_repos);
-          }
-          if (info.error) {
-            tipParts.push(info.error);
-          }
-          tipParts.push(tr("点击查看连接详情", "Click for connection details"));
-          return (
-            '<button class="forge-status-btn is-' + fg + " " + meta.cls + (isOpen ? " is-open" : "") + '" type="button" data-forge-status="' + fg + '" aria-expanded="' + (isOpen ? "true" : "false") + '" title="' + escapeHtml(tipParts.join(" · ")) + '">' +
-              '<span class="forge-status-dot" aria-hidden="true"></span>' +
-              forgeIcon(fg, 12) +
-              "<span>" + escapeHtml(info.label) + "</span>" +
-              (meta.shortText ? '<span class="forge-status-state">' + escapeHtml(meta.shortText) + "</span>" : "") +
-            "</button>"
-          );
-        }).join("");
-
-        if (!state.statusPopoverOpen) {
-          popEl.classList.remove("open");
-          popEl.setAttribute("aria-hidden", "true");
-          return;
-        }
-
-        popEl.classList.add("open");
-        popEl.setAttribute("aria-hidden", "false");
-        const streamLabel = state.paused ? tr("实时更新已暂停", "Live updates paused")
-          : (localOnly ? tr("仅本地模式 (--local-only)", "Local-only mode") : tr("实时推送 · SSE", "Live updates · SSE"));
-        const streamColor = state.paused ? "var(--amber)" : (localOnly ? "var(--text-faint)" : "var(--green)");
-
-        const cardsHtml = ["github", "gitlab"].map((fg) => {
-          const info = conns[fg] || { forge: fg, label: fg === "github" ? "GitHub" : "GitLab", status: "unconfigured", hosts: [] };
-          const meta = forgeStatusBadgeMeta(info.status);
-          const isFocus = state.statusPopoverForge === fg;
-          const hosts = Array.isArray(info.hosts) ? info.hosts : [];
-          const repoSummary = Number(info.total_repos || 0) > 0
-            ? '<span class="num" style="font-size:11px;color:var(--text-faint);">' + info.connected_repos + "/" + info.total_repos + tr(" 仓库", " repos") + "</span>"
+          const hosts = info.hosts || [];
+          const repoSummary = info.total_repos > 0
+            ? '<span class="num">' + info.connected_repos + "/" + info.total_repos + tr(" 仓库", " repos") + "</span>"
             : "";
 
           let hostsHtml = "";
@@ -3678,9 +3565,7 @@
               const syncClock = h.last_synced_at ? formatClock(h.last_synced_at) : "—";
               const actionBtn = h.status === "auth_required"
                 ? '<button class="btn btn-xs btn-warn" type="button" data-popover-open-setup="' + fg + '">' + tr("配置令牌", "Setup") + "</button>"
-                : (h.status === "error" && !localOnly
-                    ? '<button class="btn btn-xs" type="button" data-popover-sync="1">' + tr("重试", "Retry") + "</button>"
-                    : "");
+                : "";
               return (
                 '<div class="status-pop-host">' +
                   '<div class="status-pop-host-top">' +
@@ -3701,75 +3586,72 @@
             }).join("") + "</div>";
           }
 
-          return (
-            '<div class="status-pop-card' + (isFocus ? " is-focus" : "") + '">' +
-              '<div class="status-pop-card-hdr">' +
-                '<span class="status-pop-plat">' + forgeIcon(fg, 14) + "<span>" + escapeHtml(info.label) + "</span>" + repoSummary + "</span>" +
-                '<span class="badge ' + meta.tone + '">' + escapeHtml(meta.longText) + "</span>" +
-              "</div>" +
-              hostsHtml +
-            "</div>"
-          );
-        }).join("");
+          const detail = document.getElementById("forge-detail-" + fg);
+          const summary = detail.querySelector("summary");
+          const title = '<span class="status-pop-plat">' + forgeIcon(fg, 14) + escapeHtml(info.label) + repoSummary + "</span>" +
+            '<span class="badge ' + meta.tone + '">' + escapeHtml(meta.longText) + "</span>";
+          if (summary._markup !== title) {
+            summary.innerHTML = title;
+            summary._markup = title;
+          }
+          const body = detail.querySelector(".platform-host-body");
+          if (body._markup !== hostsHtml) {
+            body.innerHTML = hostsHtml;
+            body._markup = hostsHtml;
+          }
+        }
+        groupEl.hidden = !groupEl.querySelector("button:not([hidden])");
+      }
 
-        popEl.innerHTML =
-          '<div class="status-pop-hdr">' +
-            '<span class="status-pop-live"><span style="width:7px;height:7px;border-radius:50%;background:' + streamColor + ';display:inline-block;"></span><span>' + escapeHtml(streamLabel) + "</span></span>" +
-            '<span style="display:inline-flex;align-items:center;gap:6px;">' +
-              '<button class="cluster-icon-btn" type="button" data-popover-close="1" aria-label="' + tr("关闭", "Close") + '">' + icon("x", 13) + "</button>" +
-            "</span>" +
-          "</div>" +
-          '<dl class="stream-facts">' +
-            "<dt>" + tr("看板推送", "Board stream") + '</dt><dd id="stream-connection"></dd>' +
-            "<dt>" + tr("本页已收快照", "Snapshots received") + '</dt><dd id="stream-count"></dd>' +
-            "<dt>" + tr("最近收到数据", "Last snapshot received") + '</dt><dd id="stream-last"></dd>' +
-            "<dt>" + tr("最近空闲心跳", "Last idle heartbeat") + '</dt><dd id="heartbeat-at"></dd></dl>' +
-          cardsHtml +
-          '<div class="status-pop-ftr">' +
-            '<button class="btn btn-xs" type="button" data-popover-open-setup="">' + icon("key", 11) + "<span>" + tr("连接配置与令牌", "Platform Setup") + "</span></button>" +
-            (localOnly
-              ? '<span style="font-size:11px;color:var(--text-faint);">--local-only</span>'
-              : '<button class="btn btn-xs btn-primary" type="button" data-popover-sync="1">' + icon("refresh", 11) + "<span>" + tr("立即同步远端", "Sync Forge") + "</span></button>") +
-          "</div>";
-        updateConnectionBadge();
-        updateHeartbeatTime();
+      function setStatusPopover(open, trigger) {
+        const pop = document.getElementById("forge-status-popover");
+        const status = document.getElementById("conn-tag");
+        const opener = state.statusTrigger;
+        state.statusPopoverOpen = open;
+        state.statusTrigger = open ? trigger : null;
+        status.setAttribute("aria-expanded", String(open));
+        for (const warn of document.querySelectorAll("[data-forge-status]")) {
+          warn.setAttribute("aria-expanded", String(open));
+        }
+        if (!open && pop.contains(document.activeElement)) {
+          (opener && !opener.hidden ? opener : status).focus({preventScroll: true});
+        }
+        pop.inert = !open;
+        pop.setAttribute("aria-hidden", String(!open));
+        pop.classList.toggle("open", open);
+        if (open) {
+          renderForgeStatus();
+          updateConnectionBadge();
+          updateHeartbeatTime();
+          const fg = trigger.dataset.forgeStatus;
+          if (fg) {
+            const detail = document.getElementById("forge-detail-" + fg);
+            detail.open = true;
+            detail.querySelector("summary").focus({preventScroll: true});
+          } else {
+            document.getElementById("connection-title").focus({preventScroll: true});
+          }
+        }
       }
 
       function syncHeaderControls() {
-        const setupBtn = document.getElementById("setup-btn");
-        if (setupBtn) {
-          const authAlerts = (state.snapshot && state.snapshot.auth_alerts) || [];
-          const unconfCnt = state.authStatus && typeof state.authStatus.unconfigured_count === "number"
-            ? state.authStatus.unconfigured_count
-            : authAlerts.length;
-          const setupSig = state.lang + ":" + unconfCnt;
-          if (setupSig !== state.lastSetupBtnSig) {
-            state.lastSetupBtnSig = setupSig;
-            setupBtn.classList.toggle("btn-warn", unconfCnt > 0);
-            setupBtn.title = tr("打开连接配置与 IDD 四步上手指南", "Open GitHub/GitLab setup & IDD 4-step guide");
-            setupBtn.innerHTML =
-              icon(unconfCnt > 0 ? "key" : "compass", 12) +
-              "<span>" + (unconfCnt > 0 ? tr("配置令牌", "Setup Token") : tr("引导与配置", "Setup & Guide")) + "</span>" +
-              (unconfCnt > 0 ? '<span class="setup-badge-cnt num">' + unconfCnt + "</span>" : "");
-          }
-        }
         const pauseBtn = document.getElementById("pause-btn");
         if (pauseBtn) {
           const pauseSig = state.lang + ":" + (state.paused ? "1" : "0");
           if (pauseSig !== state.lastPauseBtnSig) {
             state.lastPauseBtnSig = pauseSig;
-            const pLabel = state.paused ? tr("继续实时更新", "Resume auto-refresh") : tr("暂停实时更新", "Pause auto-refresh");
-            pauseBtn.classList.toggle("is-paused", Boolean(state.paused));
+            const pLabel = state.paused ? tr("恢复实时更新", "Resume live updates") : tr("暂停实时更新", "Pause live updates");
             pauseBtn.title = pLabel;
             pauseBtn.setAttribute("aria-label", pLabel);
-            pauseBtn.innerHTML = state.paused ? icon("play", 12) : icon("pause", 12);
+            pauseBtn.innerHTML = icon(state.paused ? "play" : "pause", 12) + "<span>" + pLabel + "</span>";
           }
         }
         const isBusy = state.manualRefreshing;
         const syncBtn = document.getElementById("sync-btn");
         if (syncBtn) {
           const localOnly = Boolean(state.snapshot && state.snapshot.local_only);
-          const syncSig = state.lang + ":" + (localOnly ? "1" : "0") + ":" + (isBusy ? "1" : "0");
+          const failed = Boolean(state.snapshot && state.snapshot.repos.some(repo => repo.forge_error));
+          const syncSig = [state.lang, localOnly, isBusy, failed].join("|");
           if (syncSig !== state.lastSyncBtnSig) {
             state.lastSyncBtnSig = syncSig;
             syncBtn.classList.toggle("spin", isBusy);
@@ -3779,8 +3661,8 @@
               : tr("同步 GitHub / GitLab 远端 (快捷键 r)", "Sync GitHub / GitLab (shortcut r)");
             const syncLabel = localOnly
               ? (isBusy ? tr("扫描中", "Scanning") : tr("刷新本地", "Refresh"))
-              : (isBusy ? tr("同步中", "Syncing") : tr("同步远端", "Sync Forge"));
-            syncBtn.innerHTML = icon("refresh", 12) + "<span>" + syncLabel + "</span>";
+              : (isBusy ? tr("同步中", "Syncing") : (failed ? tr("重试远端同步", "Retry remote sync") : tr("立即同步远端", "Sync remote")));
+            syncBtn.innerHTML = icon("refresh", 12) + "<span>" + syncLabel + "</span><kbd>R</kbd>";
           }
         }
 
@@ -7122,6 +7004,7 @@
       document.getElementById("warnings-wrap").addEventListener("click", handleActionClick);
 
       document.getElementById("setup-btn").addEventListener("click", () => {
+        if (state.statusPopoverOpen) setStatusPopover(false);
         const hasAlerts = ((state.snapshot && state.snapshot.auth_alerts) || []).length > 0;
         openSetupModal(hasAlerts ? "auth" : (state.setupTab || "auth"));
       });
@@ -7536,40 +7419,23 @@
         if (!state.paused) connectStream();
       });
 
-      document.getElementById("forge-status-group").addEventListener("click", (e) => {
+      document.getElementById("conn-tag").addEventListener("click", e => {
+        setStatusPopover(!state.statusPopoverOpen, e.currentTarget);
+      });
+      document.getElementById("forge-status-group").addEventListener("click", e => {
         const btn = e.target.closest("[data-forge-status]");
-        if (!btn) return;
-        e.stopPropagation();
-        const fg = btn.getAttribute("data-forge-status") || "";
-        if (state.statusPopoverOpen && state.statusPopoverForge === fg) {
-          state.statusPopoverOpen = false;
-          state.statusPopoverForge = "";
-        } else {
-          state.statusPopoverOpen = true;
-          state.statusPopoverForge = fg;
-        }
-        renderForgeStatus(true);
+        if (btn) setStatusPopover(true, btn);
       });
 
       document.getElementById("forge-status-popover").addEventListener("click", (e) => {
-        e.stopPropagation();
         if (e.target.closest("[data-popover-close]")) {
-          state.statusPopoverOpen = false;
-          state.statusPopoverForge = "";
-          renderForgeStatus(true);
-          return;
-        }
-        if (e.target.closest("[data-popover-sync]")) {
-          fetchSnapshot(true);
-          fetchAuthStatus();
-          renderForgeStatus(true);
+          setStatusPopover(false);
           return;
         }
         const setupTarget = e.target.closest("[data-popover-open-setup]");
         if (setupTarget) {
           const fg = setupTarget.getAttribute("data-popover-open-setup") || "";
-          state.statusPopoverOpen = false;
-          state.statusPopoverForge = "";
+          setStatusPopover(false);
           if (fg === "github" || fg === "gitlab") {
             const authHosts = (state.authStatus && Array.isArray(state.authStatus.hosts)) ? state.authStatus.hosts : [];
             if (!authHosts.some((h) => h.forge === fg)) {
@@ -7577,17 +7443,18 @@
               state.customHostForge = fg;
             }
           }
-          renderForgeStatus(true);
           openSetupModal("auth");
         }
       });
 
       document.addEventListener("click", (e) => {
         if (state.statusPopoverOpen && !e.target.closest("#status-cluster")) {
-          state.statusPopoverOpen = false;
-          state.statusPopoverForge = "";
-          renderForgeStatus(true);
+          setStatusPopover(false);
         }
+      });
+
+      document.getElementById("status-cluster").addEventListener("focusout", e => {
+        if (state.statusPopoverOpen && e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setStatusPopover(false);
       });
 
       document.getElementById("sync-btn").addEventListener("click", () => {
@@ -7654,9 +7521,7 @@
           } else if (state.setupOpen) {
             closeSetupModal(true);
           } else if (state.statusPopoverOpen) {
-            state.statusPopoverOpen = false;
-            state.statusPopoverForge = "";
-            renderForgeStatus(true);
+            setStatusPopover(false);
           } else if (state.inspectedKey) {
             state.inspectedKey = null;
             renderAll(true);

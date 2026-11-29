@@ -123,7 +123,7 @@ idd status [--open-only]   # 在非 Git 目录或未挂工作区的全局对话�
 每次在任意仓库运行 `idd start` / `status` 等命令时，主仓库会自动记入本机全局索引 `~/.config/idd/repos.json`，`idd status` 会附带每个工作树的**实时脉搏**（未提交文件数、`+insertions/-deletions`、活跃心跳与疑似卡住告警）。
 
 当用户希望**不打断当前对话、零 Token 实时盯盘**时，推荐直接让用户在独立终端启动：
-- **浏览器网页看板（最直观）**：`idd board`（别名 `idd ui`，可见页面共享本机采集，通过 SSE 接收更新，GitHub/GitLab 状态默认缓存 30 秒）；
+- **浏览器网页看板（最直观）**：`idd board`（别名 `idd ui`，可见页面共享本机采集，通过 SSE 接收更新，右上角显示本页收到快照的次数与时间，点开可看空闲心跳，GitHub/GitLab 状态默认缓存 30 秒）；
 - **终端实时看板**：`idd watch`（支持 `--once`、`--current-only`、`--interval`）。
 
 纯离线/无 Git 场景也可直接调用：
