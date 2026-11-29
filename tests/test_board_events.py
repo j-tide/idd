@@ -33,13 +33,15 @@ def read_frame(response):
         lines.append(line)
 
 
-def read_event(response):
-    deadline = time.monotonic() + 4
+def read_event(response, *, include_heartbeat=False, timeout=4):
+    deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         frame = read_frame(response)
         if not frame.startswith(b":"):
             event, data = frame.decode().splitlines()
-            return event.removeprefix("event: "), json.loads(data.removeprefix("data: "))
+            name = event.removeprefix("event: ")
+            if include_heartbeat or name != "heartbeat":
+                return name, json.loads(data.removeprefix("data: "))
     raise TimeoutError("no SSE data event")
 
 
@@ -50,14 +52,17 @@ class TestBoardEvents(unittest.TestCase):
         lifecycle = BOARD_HTML[BOARD_HTML.index('      document.addEventListener("visibilitychange"'):BOARD_HTML.index('      window.addEventListener("pagehide"')]
         harness = r"""
 const assert = require("node:assert/strict");
-const state = { snapshot: {}, stream: null };
+const state = { snapshot: {}, stream: null, receivedSnapshots: 0, lastSnapshotAt: 0, lastHeartbeatAt: 0 };
+let now = 100000, badgeWrites = 0;
+Date.now = () => now;
 const sources = [], timers = new Map(), snapshots = [];
 let timerId = 0;
 const document = { hidden: false, documentElement: { classList: {toggle() {}} },
   addEventListener(type, cb) { this[type] = cb; } };
 function setTimeout(cb) { timers.set(++timerId, cb); return timerId; }
 function clearTimeout(id) { timers.delete(id); }
-function updateConnectionBadge() {}
+function updateConnectionBadge() { badgeWrites++; }
+function updateHeartbeatTime() {}
 function updateActivityTimes() {}
 function tr(zh) { return zh; }
 function applySnapshot(snap) { snapshots.push(snap); return true; }
@@ -73,27 +78,60 @@ connectStream();
 connectStream();
 assert.equal(sources.length, 1);
 const first = sources[0];
-first.snapshot({data: '{"step":1}'});
+first.onopen();
+assert.equal(state.streamStatus, "open");
+assert.equal(state.receivedSnapshots, 0); // A cached view and an open socket have no receipts.
+first.snapshot({data: '{"step":1,"generated_at":2}'});
 assert.equal(state.streamStatus, "live");
+assert.equal(state.lastSnapshotKind, "initial");
+assert.equal(state.receivedSnapshots, 1);
+assert.equal(state.lastSnapshotAt, 100);
+const writesBeforeHeartbeat = badgeWrites;
+now += 10000;
+first.heartbeat();
+assert.equal(state.lastHeartbeatAt, 110);
+assert.equal(state.receivedSnapshots, 1);
+assert.equal(state.lastSnapshotAt, 100);
+assert.equal(badgeWrites, writesBeforeHeartbeat);
+now += 2000;
+first.snapshot({data: '{"step":2}'});
+assert.equal(state.lastSnapshotKind, "update");
+assert.equal(state.lastSnapshotAt, 112);
+first["snapshot-error"]({data: '"scan failed"'});
+assert.equal(state.receivedSnapshots, 2);
 first.readyState = 0; // Native EventSource is already reconnecting.
 first.onerror();
 assert.equal(state.streamStatus, "reconnecting");
 assert.equal(timers.size, 0);
+first.onopen();
+first.snapshot({data: '{"step":2}'});
+assert.equal(state.lastSnapshotKind, "reconnect");
+assert.equal(state.receivedSnapshots, 3);
 first.readyState = EventSource.CLOSED;
 first.onerror();
 assert.equal(timers.size, 1);
 document.hidden = true;
 document.visibilitychange();
 assert.equal(timers.size, 0);
-first.snapshot({data: '{"step":2}'});
+now += 5000;
+first.snapshot({data: '{"step":9}'});
+first.heartbeat();
+first.onopen();
+assert.equal(state.lastHeartbeatAt, 110);
+assert.equal(state.receivedSnapshots, 3);
+assert.equal(state.streamStatus, "reconnecting");
 state.paused = true;
 document.hidden = false;
 document.visibilitychange();
 assert.equal(sources.length, 1);
 state.paused = false;
 connectStream();
+sources[1].onopen();
 sources[1].snapshot({data: '{"step":3}'});
-assert.deepEqual(snapshots, [{step:1}, {step:3}]);
+assert.deepEqual(snapshots.map(s => s.step), [1,2,2,3]);
+assert.equal(state.lastSnapshotKind, "reconnect");
+assert.equal(state.receivedSnapshots, 4);
+assert.equal(state.lastSnapshotAt, 117);
 """
         result = subprocess.run(["node", "-"], input=harness + handlers + lifecycle + checks,
                                 capture_output=True, text=True, timeout=8)
@@ -136,9 +174,9 @@ assert.deepEqual(snapshots, [{step:1}, {step:3}]);
                     clock = 101
                     feed.invalidate()
                     self.assertTrue(resampled.wait(timeout=2))
-                    self.assertTrue(read_frame(first).startswith(b":"))
+                    self.assertEqual(read_event(first, include_heartbeat=True), ("heartbeat", {}))
                     self.assertGreaterEqual(sampler.call_count, 2)
-                    self.assertTrue(read_frame(second).startswith(b":"))
+                    self.assertEqual(read_event(second, include_heartbeat=True), ("heartbeat", {}))
                     stage = "已通过"
                     feed.invalidate()
                     for client in (first, second):

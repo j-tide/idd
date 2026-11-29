@@ -115,7 +115,7 @@ class BoardEvents:
                         version = self._version
                         frame = self._frame
                     else:
-                        frame = b": keep-alive\n\n"
+                        frame = b"event: heartbeat\ndata: {}\n\n"
                 yield frame
         finally:
             with self._changed:

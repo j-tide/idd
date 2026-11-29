@@ -26,6 +26,7 @@ from unittest import mock
 import urllib.error
 import urllib.request
 
+from test_board_events import read_event
 from test_gitlab_forge import MockGitLabState, make_handler
 from test_idd_cli import FAKE_GH_SCRIPT, IDD_BIN, SCRIPTS_DIR, parse_skill_version
 
@@ -362,8 +363,8 @@ class TestMonitorAndBoard(unittest.TestCase):
                         "renderMainSkeleton",
                         "idd_board_last_snap:",
                         "data-retry-init",
-                        "初始化中",
-                        "Initializing",
+                        "等待首份数据",
+                        "Awaiting first snapshot",
                     ):
                         self.assertIn(loading_token, html)
                     self.assertIn("forge-chip", html)
@@ -409,12 +410,10 @@ class TestMonitorAndBoard(unittest.TestCase):
 
                 with urllib.request.urlopen(f"{base_url}/api/events", timeout=15) as stream:
                     def dirty_count() -> int:
-                        for line in stream:
-                            if line.startswith(b"data: "):
-                                snapshot = json.loads(line[6:])
-                                row = next(r for r in snapshot["issues"] if r["issue_number"] == 42)
-                                return row["pulse"]["dirty_count"]
-                        self.fail("stream ended before the worktree snapshot")
+                        event, snapshot = read_event(stream, timeout=15)
+                        self.assertEqual(event, "snapshot")
+                        row = next(r for r in snapshot["issues"] if r["issue_number"] == 42)
+                        return row["pulse"]["dirty_count"]
 
                     self.assertEqual(dirty_count(), 1)
                     (wt / "next_edit.py").write_text("x = 2\n", encoding="utf-8")

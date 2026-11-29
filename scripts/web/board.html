@@ -999,6 +999,10 @@
       font-weight: 580;
       color: var(--text);
     }
+    #snapshot-receipt { padding: 1px 4px; border-radius: 4px; white-space: nowrap; }
+    .stream-facts { display: grid; grid-template-columns: auto 1fr; gap: 5px 12px; margin: 0; font-size: 12px; }
+    .stream-facts dt { color: var(--text-dim); }
+    .stream-facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
     .status-pop-card {
       padding: 9px 11px;
       border-radius: 10px;
@@ -3045,9 +3049,8 @@
               <div class="status-cluster-live">
                 <span id="conn-tag" class="live-pill is-loading">
                   <span class="dot-pulse"></span>
-                  <span>初始化中</span>
-                  <span class="sep live-sep">·</span>
-                  <span id="updated-tag" class="num live-clock">扫描仓库...</span>
+                  <span id="connection-label">连接中</span>
+                  <span id="snapshot-receipt" class="num">已收 0 次 · 等待首份数据</span>
                 </span>
                 <button id="pause-btn" class="cluster-icon-btn" type="button" title="暂停实时更新" aria-label="暂停实时更新"></button>
               </div>
@@ -3193,7 +3196,10 @@
         fromCache: false,
         initError: "",
         slowInit: false,
-        lastClockStr: initialLang === "en" ? "Scanning..." : "扫描仓库...",
+        receivedSnapshots: 0,
+        lastSnapshotAt: 0,
+        lastSnapshotKind: "",
+        lastHeartbeatAt: 0,
         lastSig: "",
         lastFocusBeforeModal: null,
         lastToastSig: "",
@@ -3202,7 +3208,6 @@
         lastPauseBtnSig: "",
         lastSyncBtnSig: "",
         lastViewsSig: "",
-        lastConnModeSig: "",
         lastSidebarReposSig: ""
       };
 
@@ -3601,7 +3606,6 @@
           lg: state.lang,
           pa: state.paused,
           lo: localOnly,
-          ck: state.lastClockStr,
           sv: state.authSavingHost
         });
         if (!force && sig === state.lastForgeStatusSig) return;
@@ -3712,10 +3716,14 @@
           '<div class="status-pop-hdr">' +
             '<span class="status-pop-live"><span style="width:7px;height:7px;border-radius:50%;background:' + streamColor + ';display:inline-block;"></span><span>' + escapeHtml(streamLabel) + "</span></span>" +
             '<span style="display:inline-flex;align-items:center;gap:6px;">' +
-              '<span class="num">' + escapeHtml(state.lastClockStr || "—") + "</span>" +
               '<button class="cluster-icon-btn" type="button" data-popover-close="1" aria-label="' + tr("关闭", "Close") + '">' + icon("x", 13) + "</button>" +
             "</span>" +
           "</div>" +
+          '<dl class="stream-facts">' +
+            "<dt>" + tr("看板推送", "Board stream") + '</dt><dd id="stream-connection"></dd>' +
+            "<dt>" + tr("本页已收快照", "Snapshots received") + '</dt><dd id="stream-count"></dd>' +
+            "<dt>" + tr("最近收到数据", "Last snapshot received") + '</dt><dd id="stream-last"></dd>' +
+            "<dt>" + tr("最近空闲心跳", "Last idle heartbeat") + '</dt><dd id="heartbeat-at"></dd></dl>' +
           cardsHtml +
           '<div class="status-pop-ftr">' +
             '<button class="btn btn-xs" type="button" data-popover-open-setup="">' + icon("key", 11) + "<span>" + tr("连接配置与令牌", "Platform Setup") + "</span></button>" +
@@ -3723,6 +3731,8 @@
               ? '<span style="font-size:11px;color:var(--text-faint);">--local-only</span>'
               : '<button class="btn btn-xs btn-primary" type="button" data-popover-sync="1">' + icon("refresh", 11) + "<span>" + tr("立即同步远端", "Sync Forge") + "</span></button>") +
           "</div>";
+        updateConnectionBadge();
+        updateHeartbeatTime();
       }
 
       function syncHeaderControls() {
@@ -3798,37 +3808,52 @@
         }
       }
 
-      function updateConnectionBadge() {
+      function updateHeartbeatTime() {
+        if (state.statusPopoverOpen) {
+          document.getElementById("heartbeat-at").textContent = formatClock(state.lastHeartbeatAt);
+        }
+      }
+
+      function updateConnectionBadge(received = false) {
         const tag = document.getElementById("conn-tag");
-        if (!tag) return;
-        const disconnected = !state.paused && (state.streamStatus === "reconnecting" || state.streamStatus === "error");
-        document.getElementById("status-cluster").classList.toggle("is-err", disconnected);
-        const clock = state.snapshot ? state.lastClockStr : "";
         let label, style;
         if (state.paused) {
           label = tr("已暂停", "Paused");
           style = "";
-        } else if (disconnected) {
+        } else if (state.streamStatus === "reconnecting" || state.streamStatus === "error") {
           label = state.streamStatus === "error" ? tr("读取失败", "Scan failed") : tr("正在重连", "Reconnecting");
           style = "is-err";
-        } else if (state.streamStatus !== "live") {
-          label = state.snapshot ? tr("连接中", "Connecting") : tr("初始化中", "Initializing");
-          style = state.snapshot ? "" : "is-loading";
+        } else if (state.streamStatus === "connecting") {
+          label = tr("连接中", "Connecting");
+          style = "is-loading";
         } else {
-          const local = Boolean(state.snapshot && state.snapshot.local_only);
-          label = local ? tr("仅本地", "Local") : tr("实时", "Live");
-          style = local ? "is-local" : "is-live";
+          const local = state.snapshot && state.snapshot.local_only;
+          label = local ? tr("已连接 · 仅本地", "Connected · local only") : tr("已连接", "Connected");
+          style = "is-live";
         }
-        const sig = [style, label, Boolean(clock)].join("|");
-        if (sig !== state.lastConnModeSig) {
-          state.lastConnModeSig = sig;
-          tag.className = ("live-pill " + style).trim();
-          tag.innerHTML = (state.paused ? icon("pause", 11) : '<span class="dot-pulse"></span>') +
-            "<span>" + label + "</span>" + (clock ? '<span class="live-sep">·</span><span id="updated-tag" class="num live-clock"></span>' : "");
+        tag.className = ("live-pill " + style).trim();
+        tag.title = (style === "is-err" && state.initError) || tr("查看连接详情", "View connection details");
+        const connection = document.getElementById("connection-label");
+        if (connection.textContent !== label) connection.textContent = label;
+        const count = state.receivedSnapshots;
+        const clock = formatClock(state.lastSnapshotAt);
+        const total = tr("已收 " + count + " 次", count + " received");
+        const receipt = document.getElementById("snapshot-receipt");
+        const text = total + " · " + (count ? tr("最近接收 ", "Last received ") + clock : tr("等待首份数据", "Awaiting first snapshot"));
+        if (receipt.textContent !== text) receipt.textContent = text;
+        if (received && !prefersReducedMotion()) {
+          receipt.animate([{backgroundColor: "var(--green-soft)"}, {backgroundColor: "transparent"}], 800);
         }
-        tag.title = disconnected ? state.initError : "";
-        const updated = tag.querySelector("#updated-tag");
-        if (updated && updated.textContent !== clock) updated.textContent = clock;
+        if (state.statusPopoverOpen) {
+          const kinds = {
+            initial: tr("首份快照", "First snapshot"),
+            update: tr("更新快照", "Update"),
+            reconnect: tr("重连快照", "Reconnect snapshot")
+          };
+          document.getElementById("stream-connection").textContent = label + " · SSE";
+          document.getElementById("stream-count").textContent = String(count);
+          document.getElementById("stream-last").textContent = count ? clock + " · " + kinds[state.lastSnapshotKind] : "—";
+        }
       }
 
       function parseStage(rawStage) {
@@ -6810,12 +6835,6 @@
           return true;
         }
 
-        state.lastClockStr = formatClock(snap.generated_at);
-        const updatedTag = document.getElementById("updated-tag");
-        if (updatedTag && updatedTag.textContent !== state.lastClockStr) {
-          updatedTag.textContent = state.lastClockStr;
-        }
-
         const sig = computeRenderSignature(snap);
         if (!force && sig === state.lastSig) {
           return false;
@@ -6892,8 +6911,6 @@
             }
           }
         }
-        state.lastClockStr = formatClock(state.snapshot.generated_at);
-        updateConnectionBadge();
         const didRender = renderAll(false);
         if (didRender) {
           setTimeout(() => saveCachedSnapshot(nextSnap), 0);
@@ -6944,13 +6961,32 @@
         }
         const stream = new EventSource("/api/events");
         state.stream = stream;
+        let firstOnConnection = true;
+        stream.onopen = () => {
+          if (state.stream !== stream) return;
+          firstOnConnection = true;
+          state.streamStatus = "open";
+          state.initError = "";
+          updateConnectionBadge();
+        };
+        stream.addEventListener("heartbeat", () => {
+          if (state.stream !== stream) return;
+          state.lastHeartbeatAt = Date.now() / 1000;
+          updateHeartbeatTime();
+        });
         stream.addEventListener("snapshot", event => {
           if (state.stream !== stream) return;
-          if (applySnapshot(JSON.parse(event.data))) {
+          const receivedAt = Date.now() / 1000;
+          const snapshot = JSON.parse(event.data);
+          state.lastSnapshotKind = state.receivedSnapshots === 0 ? "initial" : (firstOnConnection ? "reconnect" : "update");
+          firstOnConnection = false;
+          state.receivedSnapshots++;
+          state.lastSnapshotAt = receivedAt;
+          if (applySnapshot(snapshot)) {
             state.streamStatus = "live";
             state.initError = "";
           }
-          updateConnectionBadge();
+          updateConnectionBadge(true);
         });
         function reportError(status, message) {
           if (state.stream !== stream) return;
@@ -7656,7 +7692,6 @@
         state.snapshot = cachedSnap;
         state.fromCache = true;
         state.initialLoadSettled = true;
-        state.lastClockStr = formatClock(cachedSnap.generated_at);
       }
       document.addEventListener("visibilitychange", () => {
         const hidden = Boolean(document.hidden);
