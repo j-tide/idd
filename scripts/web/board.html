@@ -2042,6 +2042,53 @@
       color: var(--amber);
       font-size: 12px;
     }
+    .repo-actions { position: relative; }
+    .repo-actions summary { list-style: none; font-weight: 700; }
+    .repo-actions summary::-webkit-details-marker { display: none; }
+    .repo-action-menu {
+      position: absolute;
+      z-index: 5;
+      top: calc(100% + 5px);
+      left: 0;
+      width: max-content;
+      padding: 5px;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      background: var(--bg-solid);
+      box-shadow: var(--shadow-panel);
+    }
+    #repo-remove-dialog {
+      width: min(420px, calc(100% - 24px));
+      max-height: calc(100% - 24px);
+      padding: 20px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-card);
+      color: var(--text);
+      background: var(--bg-solid);
+      box-shadow: var(--shadow-panel);
+      overflow-wrap: anywhere;
+    }
+    #repo-remove-dialog::backdrop { background: rgb(15 23 42 / 48%); }
+    #repo-remove-dialog h2 { margin: 0 0 10px; font-size: 17px; }
+    #repo-remove-dialog p { margin: 0 0 12px; }
+    #repo-remove-dialog code {
+      display: block;
+      padding: 8px;
+      border-radius: 7px;
+      background: var(--bg-well);
+    }
+    #repo-remove-error { margin-top: 10px; color: var(--red); }
+    .repo-remove-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+    #repo-remote-alerts { display: grid; gap: 8px; }
+    #repo-remote-alerts:empty { display: none; }
+    .remote-notice { display: grid; gap: 6px; overflow-wrap: anywhere; }
+    .remote-notice > div { display: flex; flex-wrap: wrap; gap: 6px; }
+    .remote-notice p { margin: 0; color: var(--text-dim); }
+    .remote-details { color: var(--text-dim); overflow-wrap: anywhere; }
+    .remote-details summary { cursor: pointer; width: fit-content; }
+    .remote-details code { display: block; margin-top: 4px; }
+    .status-pop-remote { display: grid; gap: 5px; margin-top: 7px; color: var(--amber); overflow-wrap: anywhere; }
+    .status-pop-remote button { justify-self: start; max-width: 100%; }
     .auth-alert-box {
       display: flex;
       flex-direction: column;
@@ -2945,6 +2992,10 @@
             <h1 id="ws-title" class="ws-title">全局工作区</h1>
             <span id="scope-tag" class="ws-scope" style="display:none;"></span>
             <span id="ws-repo-link-wrap"></span>
+            <details id="repo-actions" class="repo-actions" hidden>
+              <summary id="repo-actions-trigger" class="icon-btn" aria-label="仓库操作">···</summary>
+              <div class="repo-action-menu"><button id="repo-remove-open" class="btn btn-xs btn-danger-soft" type="button">从看板移除</button></div>
+            </details>
           </div>
           <div class="ws-controls">
             <div id="search-wrap" class="sb-search">
@@ -2999,6 +3050,7 @@
         <section id="kpis" class="telemetry-strip" aria-label="全局总览与筛选"></section>
       </div>
 
+      <div id="repo-remote-alerts"></div>
       <section id="bento-kpis" class="bento-kpis" aria-label="全局指标概览"></section>
       <div id="top-alerts-wrap"></div>
       <main id="main-content"></main>
@@ -3020,6 +3072,16 @@
   <div id="cleanup-confirm-overlay" class="modal-overlay am-confirm-overlay" aria-hidden="true">
     <div id="cleanup-confirm-modal" class="am-confirm-modal" role="alertdialog" aria-modal="true" aria-label="确认清理已合入工作树"></div>
   </div>
+  <dialog id="repo-remove-dialog" aria-labelledby="repo-remove-title" aria-describedby="repo-remove-description">
+    <h2 id="repo-remove-title"></h2>
+    <p id="repo-remove-description"></p>
+    <code id="repo-remove-path"></code>
+    <div id="repo-remove-error" role="alert" hidden></div>
+    <div class="repo-remove-actions">
+      <button id="repo-remove-cancel" class="btn" type="button" autofocus>取消</button>
+      <button id="repo-remove-confirm" class="btn btn-danger-soft" type="button">移除</button>
+    </div>
+  </dialog>
   <div id="inspector-overlay" class="inspector-overlay" aria-hidden="true"></div>
   <aside id="inspector-panel" class="inspector-panel" aria-label="任务详情抽屉" aria-hidden="true"></aside>
   <div id="toast-wrap" class="toast-wrap" aria-live="polite"></div>
@@ -3535,11 +3597,22 @@
         return tag || tr("未配置令牌", "No Token");
       }
 
+      function remoteDetails(repo) {
+        const detail = repo.remote_unavailable.detail;
+        return detail ? '<details class="remote-details"><summary>' + tr("同步详情", "Sync details") +
+          "</summary><code>" + escapeHtml(detail) + "</code></details>" : "";
+      }
+
+      function inaccessibleRepoCount(count) {
+        return tr(count + " 个仓库无法访问", count + (count === 1 ? " repository inaccessible" : " repositories inaccessible"));
+      }
+
       function renderForgeStatus(force) {
         const groupEl = document.getElementById("forge-status-group");
         const conns = resolveForgeConnections();
         const localOnly = Boolean(state.snapshot && state.snapshot.local_only);
-        const sig = JSON.stringify([conns, state.lang, localOnly, state.statusPopoverOpen]);
+        const unavailable = ((state.snapshot && state.snapshot.repos) || []).filter((r) => r.remote_unavailable);
+        const sig = JSON.stringify([conns, unavailable.map((r) => [r.repo_path, r.remote_unavailable]), state.lang, localOnly, state.statusPopoverOpen]);
         if (!force && sig === state.lastForgeStatusSig) return;
         state.lastForgeStatusSig = sig;
 
@@ -3548,13 +3621,18 @@
           const warn = groupEl.querySelector('[data-forge-status="' + fg + '"]');
           const auth = info.auth_error_repos > 0 || (info.status === "auth_required" && info.total_repos > 0);
           const failed = info.error_repos > 0 || info.status === "error";
+          const unavailableRepos = unavailable.filter((r) => r.forge === fg);
+          const onlyUnavailable = unavailableRepos.length > 0 && unavailableRepos.length === info.error_repos && !auth;
           warn.hidden = localOnly || !(failed || auth);
           if (!warn.hidden) {
-            const label = info.label + (failed ? tr(" 同步异常", " sync issue") : tr(" 待授权", " needs authorization"));
+            const label = info.label + (onlyUnavailable ? " · " + inaccessibleRepoCount(unavailableRepos.length)
+              : failed ? tr(" 同步异常", " sync issue") : tr(" 待授权", " needs authorization"));
             if (warn.textContent !== label) warn.innerHTML = icon("alertTriangle", 12) + "<span>" + escapeHtml(label) + "</span>";
           }
           if (!state.statusPopoverOpen) continue;
-          const meta = forgeStatusBadgeMeta(info.status);
+          const meta = onlyUnavailable
+            ? { tone: "tone-warning", longText: inaccessibleRepoCount(unavailableRepos.length) }
+            : forgeStatusBadgeMeta(info.status);
           const hosts = info.hosts || [];
           const repoSummary = info.total_repos > 0
             ? '<span class="num">' + info.connected_repos + "/" + info.total_repos + tr(" 仓库", " repos") + "</span>"
@@ -3578,6 +3656,11 @@
               const actionBtn = h.status === "auth_required"
                 ? '<button class="btn btn-xs btn-warn" type="button" data-popover-open-setup="' + fg + '">' + tr("配置令牌", "Setup") + "</button>"
                 : "";
+              const remoteErrors = unavailableRepos.filter((r) => r.forge_host === h.host || r.forge_api_base === h.api_base)
+                .map((r) => '<div class="status-pop-remote"><div>' +
+                  escapeHtml(tr("无法访问 " + r.remote_unavailable.project_path, "Can't access " + r.remote_unavailable.project_path)) +
+                  '</div><button type="button" class="btn btn-xs" data-view-repo="' + escapeHtml(r.repo_path) + '">' +
+                  tr("查看本地状态", "View local status") + "</button>" + remoteDetails(r) + "</div>").join("");
               return (
                 '<div class="status-pop-host">' +
                   '<div class="status-pop-host-top">' +
@@ -3588,11 +3671,12 @@
                   "</div>" +
                   '<div class="status-pop-host-meta">' +
                     '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:215px;" title="' + escapeHtml(repoList) + '">' + escapeHtml(repoList) + "</span>" +
-                    '<span class="num">' + tr("同步 ", "Sync ") + escapeHtml(syncClock) + "</span>" +
+                    '<span class="num">' + (remoteErrors ? tr("检查 ", "Checked ") : tr("同步 ", "Sync ")) + escapeHtml(syncClock) + "</span>" +
                   "</div>" +
                   (h.error || actionBtn
                     ? '<div class="status-pop-err"><span style="color:' + (h.status === "auth_required" ? "var(--amber)" : "var(--red)") + ';">' + escapeHtml(h.error || "") + "</span>" + actionBtn + "</div>"
                     : "") +
+                  remoteErrors +
                 "</div>"
               );
             }).join("") + "</div>";
@@ -3678,6 +3762,9 @@
           }
         }
 
+        for (const btn of document.querySelectorAll("#repo-remote-alerts [data-retry-repo]")) {
+          btn.disabled = state.manualRefreshing;
+        }
         renderForgeStatus(false);
 
         const s = (state.snapshot && state.snapshot.summary) || {};
@@ -4323,6 +4410,14 @@
         const logoEl = document.getElementById("ws-logo");
         const scopeEl = document.getElementById("scope-tag");
         const linkWrap = document.getElementById("ws-repo-link-wrap");
+        const actions = document.getElementById("repo-actions");
+        if (actions) {
+          actions.hidden = !snap.global || !activeRepo;
+          if (actions.dataset.repo !== state.selectedRepo) actions.open = false;
+          actions.dataset.repo = state.selectedRepo;
+          document.getElementById("repo-actions-trigger").setAttribute("aria-label", tr("仓库操作", "Repository actions"));
+          document.getElementById("repo-remove-open").textContent = tr("从看板移除", "Remove from board");
+        }
         if (activeRepo) {
           if (titleEl) titleEl.textContent = activeRepo.repo_name;
           if (logoEl) {
@@ -4442,13 +4537,15 @@
 
         const retainedCnt = collectRetainedWorktrees(snap, true).length;
         const isAllActive = !state.worktreeOnly && !state.alertsOnly && !state.readyOnly && !state.todoOnly && !state.cleanupOnly;
+        const unavailable = (snap.repos || []).some((repo) => repo.remote_unavailable &&
+          (repo.repo_path === state.selectedRepo || !snap.global));
 
         const statChips = [
           { act: "filter-all", label: tr("全部活跃", "All Active"), cnt: scopedItems.length, active: isAllActive, cls: "is-all", ic: icon("radar", 13) },
           { act: "toggle-wt", label: tr("施工中", "In Worktree"), cnt: activeWt, active: state.worktreeOnly, cls: "is-wt", ic: icon("gear", 13) },
           { act: "toggle-alerts", label: tr("需关注", "Attention"), cnt: attentionCnt, active: state.alertsOnly, cls: "is-alerts" + (attentionCnt > 0 ? " has-alerts" : ""), ic: '<span class="stat-beacon"></span>' },
-          { act: "toggle-ready", label: tr("待合入", "Ready"), cnt: issueReady, active: Boolean(state.readyOnly), cls: "is-ready", ic: icon("checkCircle", 13) },
-          { act: "toggle-todo", label: tr("待处理", "Queued"), cnt: issueQueued, active: state.todoOnly, cls: "is-todo", ic: icon("queue", 13) },
+          { act: "toggle-ready", label: tr("待合入", "Ready"), cnt: unavailable ? "—" : issueReady, active: Boolean(state.readyOnly), cls: "is-ready", ic: icon("checkCircle", 13) },
+          { act: "toggle-todo", label: tr("待处理", "Queued"), cnt: unavailable ? "—" : issueQueued, active: state.todoOnly, cls: "is-todo", ic: icon("queue", 13) },
           { act: "toggle-cleanup", label: tr("可清理", "Cleanable"), cnt: retainedCnt, active: state.cleanupOnly, cls: "is-cleanup", ic: icon("sparkle", 13) }
         ];
 
@@ -4501,25 +4598,32 @@
           ? tr("CI 失败 " + ciFail, ciFail + " Failing")
           : (issueReady > 0 ? tr("就绪 " + issueReady, issueReady + " Ready") : tr("暂无异常", "Healthy"));
 
-        const bentoMarkup =
+        const unavailableCard = (label, note) =>
+          '<article class="bento-card is-remote-unavailable"><div class="bento-top"><span class="bento-lbl">' + label +
+          '</span></div><div class="bento-val-row"><span class="bento-num">' + tr("未同步", "Not synced") +
+          '</span></div><div class="bento-foot">' + note + "</div></article>";
+        const bentoMarkup = (unavailable
+          ? unavailableCard(tr("Issue 状态", "Issue Status"), tr(activeWt + " 个活跃工作树", activeWt + " active worktree(s)"))
+          :
           '<article class="bento-card">' +
             '<div class="bento-top"><span class="bento-lbl">' + tr("Issue 状态", "Issue Status") + '</span><span class="bento-sub-badge">' + escapeHtml(state.selectedRepo === "ALL" ? (reposCnt + tr(" 仓库", " repos")) : tr("单仓视角", "Single Repo")) + "</span></div>" +
             '<div class="bento-val-row"><div><span class="bento-num">' + scopedItems.length + '</span><span class="bento-unit">' + tr("活跃", "active") + '</span></div><span class="bento-frac">' + escapeHtml(tr("施工 ", "WT ") + activeWt + " · " + tr("待办 ", "Queued ") + issueQueued) + "</span></div>" +
             '<div class="bento-segs cols-8" title="' + escapeHtml(tr("待合入 ", "Ready ") + issueReady + " · " + tr("施工中 ", "WT ") + Math.max(0, activeWt - issueReady) + " · " + tr("待处理 ", "Queued ") + issueQueued) + '">' + issueSlots + "</div>" +
             '<div class="bento-foot">' + escapeHtml(tr("待合入 ", "Ready ") + issueReady + " · " + tr("推进中 ", "Active ") + issueInProg + " · " + tr("待处理 ", "Queued ") + issueQueued) + "</div>" +
-          "</article>" +
+          "</article>") +
           '<article class="bento-card">' +
             '<div class="bento-top"><span class="bento-lbl">' + tr("TASK 拆分进度", "TASK Breakdown") + '</span><span class="bento-sub-badge is-good">' + doneSteps + "/" + totalSteps + "</span></div>" +
             '<div class="bento-val-row"><div><span class="bento-num">' + pct + '%</span><span class="bento-unit">' + tr("完成", "done") + '</span></div><span class="bento-frac">' + Math.max(0, totalSteps - doneSteps) + tr(" 项未完成", " remaining") + "</span></div>" +
             '<div class="bento-segs cols-10" title="' + escapeHtml(tr("已完成 ", "Done ") + doneSteps + " · " + tr("进行中 ", "Running ") + inProgSteps + " · " + tr("受阻 ", "Blocked ") + blockedSteps) + '">' + taskSlots + "</div>" +
             '<div class="bento-foot">' + escapeHtml(tr("已完成 ", "Done ") + doneSteps + " · " + tr("进行中 ", "Running ") + inProgSteps + " · " + tr("受阻 ", "Blocked ") + blockedSteps) + "</div>" +
           "</article>" +
+          (unavailable ? unavailableCard(tr("PR / MR 与合入", "PR / MR & Merge"), tr("远端数据暂不可用", "Remote data unavailable")) :
           '<article class="bento-card">' +
             '<div class="bento-top"><span class="bento-lbl">' + tr("PR / MR 与合入", "PR / MR & Merge") + '</span><span class="bento-sub-badge ' + prBadgeCls + '">' + escapeHtml(prBadgeTxt) + "</span></div>" +
             '<div class="bento-val-row"><div><span class="bento-num">' + issueReady + '</span><span class="bento-unit">' + tr("待合入", "ready") + '</span></div><span class="bento-frac">' + escapeHtml(tr("需关注 ", "Alerts ") + attentionCnt) + "</span></div>" +
             '<div class="bento-segs cols-8" title="' + escapeHtml(tr("CI 全绿 ", "Green ") + issueReady + " · " + tr("运行中 ", "Running ") + ciRun + " · " + tr("失败 ", "Failed ") + ciFail) + '">' + prSlots + "</div>" +
             '<div class="bento-foot">' + escapeHtml(tr("CI 全绿 ", "Green ") + issueReady + " · " + tr("运行中 ", "Running ") + ciRun + " · " + tr("失败 ", "Failed ") + ciFail + (retainedCnt ? (" · " + tr("可清理 ", "Cleanable ") + retainedCnt) : "")) + "</div>" +
-          "</article>";
+          "</article>");
 
         const canPatchKpi = typeof window !== "undefined" && typeof kpisEl.querySelector === "function" && kpisEl.querySelector(".stat-strip");
         if (!canPatchKpi) {
@@ -4577,6 +4681,10 @@
             for (let i = 0; i < 3; i++) {
               const cc = curCards[i];
               const nc = nextCards[i];
+              if (cc.className !== nc.className) {
+                cc.replaceWith(nc);
+                continue;
+              }
               const patchTxt = (sel, tick) => {
                 const a = cc.querySelector(sel);
                 const b = nc.querySelector(sel);
@@ -5398,7 +5506,12 @@
           const qText = state.search.trim();
           let emptyTitle = tr("当前筛选条件下没有内容", "No matching items");
           let emptyDesc = tr("可以切换仓库、清空搜索词或重置筛选。", "Try switching repositories, clearing search, or resetting filters.");
-          if (qText) {
+          const localEmpty = !hasFilters && repos.some((r) => r.remote_unavailable &&
+            (r.repo_path === state.selectedRepo || !snap.global));
+          if (localEmpty) {
+            emptyTitle = tr("暂无活跃的本地工作树", "No active local worktrees");
+            emptyDesc = "";
+          } else if (qText) {
             emptyTitle = tr("未找到匹配「" + qText + "」的任务", 'No items matching "' + qText + '"');
             emptyDesc = tr("尝试调整关键词、切换仓库或重置全部筛选。", "Try another keyword, switch repositories, or reset filters.");
           } else if (state.alertsOnly) {
@@ -5421,10 +5534,11 @@
             container,
             '<div class="empty-state">' +
               '<h3 style="margin:0 0 6px;font-size:14.5px;color:var(--text);">' + escapeHtml(emptyTitle) + "</h3>" +
-              '<p style="margin:0 0 12px;font-size:12.5px;">' + escapeHtml(emptyDesc) + "</p>" +
-              '<button class="btn" type="button" data-kpi-action="clear-filters">' + icon("refresh", 12) + "<span>" + tr("重置筛选", "Reset Filters") + "</span></button>" +
+              (localEmpty ? "" :
+                '<p style="margin:0 0 12px;font-size:12.5px;">' + escapeHtml(emptyDesc) + "</p>" +
+                '<button class="btn" type="button" data-kpi-action="clear-filters">' + icon("refresh", 12) + "<span>" + tr("重置筛选", "Reset Filters") + "</span></button>") +
             "</div>",
-            "empty-filtered"
+            localEmpty ? "empty-local" : "empty-filtered"
           );
           return;
         }
@@ -6746,6 +6860,30 @@
         });
       }
 
+      function renderRemoteAlerts(snap) {
+        const wrap = document.getElementById("repo-remote-alerts");
+        const repos = snap.repos.filter((r) => r.remote_unavailable &&
+          (state.selectedRepo === "ALL" || r.repo_path === state.selectedRepo));
+        const markup = repos.map((repo) => {
+          const project = repo.remote_unavailable.project_path;
+          const platform = forgeLabel(repo.forge);
+          const path = escapeHtml(repo.repo_path);
+          const remove = snap.global ? '<button class="btn btn-xs btn-danger-soft" type="button" data-remove-repo="' +
+            path + '">' + tr("从看板移除", "Remove from board") + "</button>" : "";
+          return '<aside class="warnings-box remote-notice"><strong>' + tr("远端仓库无法访问", "Remote repository unavailable") +
+            "</strong><p>" + escapeHtml(tr(
+              "无法访问 " + platform + " 上的 " + project + "。仓库可能已删除、改名或迁移，也可能是当前账号无权访问。当前显示本地数据。",
+              "Can't access " + project + " on " + platform + ". It may have been deleted, renamed, or moved, or your account may lack access. Showing local data."
+            )) + '</p><div><button class="btn btn-xs" type="button" data-retry-repo="' + path + '">' +
+            tr("重新同步", "Retry sync") + "</button>" + remove + "</div>" + remoteDetails(repo) + "</aside>";
+        }).join("");
+        if (wrap._lastHtml !== markup) {
+          wrap._lastHtml = markup;
+          wrap.innerHTML = markup;
+        }
+        for (const btn of wrap.querySelectorAll("[data-retry-repo]")) btn.disabled = state.manualRefreshing;
+      }
+
       function renderAll(force) {
         const snap = state.snapshot;
         if (!snap) {
@@ -6764,6 +6902,7 @@
         syncHeaderControls();
         renderWorkspaceHeader(snap);
         renderTopAlerts(snap);
+        renderRemoteAlerts(snap);
         renderKpis(snap);
         renderMain();
         renderTaskFieldWarnings(snap);
@@ -6772,7 +6911,10 @@
         updateActivityTimes();
 
         const authAlerts = snap.auth_alerts || [];
-        const warns = (snap.warnings || []).filter((w) => !authAlerts.length || !String(w).includes("需要鉴权"));
+        const remoteWarnings = new Set(snap.repos.filter((r) => r.remote_unavailable)
+          .map((r) => "[" + r.repo_name + "] " + r.forge_error));
+        const warns = (snap.warnings || []).filter((w) => !remoteWarnings.has(w) &&
+          (!authAlerts.length || !String(w).includes("需要鉴权")));
         const warnsHtml = warns.length
           ? '<div class="warnings-box">' + icon("alertTriangle", 14) + "<div><strong>" + tr("提示：", "Notice: ") + "</strong>" + warns.map((w) => escapeHtml(w)).join(" ｜ ") + "</div></div>"
           : "";
@@ -6806,6 +6948,9 @@
         clearTimeout(state.slowInitTimerId);
         state.slowInitTimerId = null;
         state.snapshot = nextSnap;
+        if (state.selectedRepo !== "ALL" && !nextSnap.repos.some((r) => r.repo_path === state.selectedRepo)) {
+          state.selectedRepo = "ALL";
+        }
         const liveRetainedKeys = new Set();
         for (const r of (nextSnap.repos || [])) {
           for (const w of (r.retained_idle_worktrees || [])) {
@@ -6928,21 +7073,24 @@
         };
       }
 
-      async function fetchSnapshot(forceRefresh) {
+      async function fetchSnapshot(forceRefresh, repoPath = "") {
         if (forceRefresh && state.manualRefreshing) return;
         if (forceRefresh) {
           state.manualRefreshing = true;
           syncHeaderControls();
         }
         try {
-          const url = forceRefresh ? "/api/snapshot?refresh=1" : "/api/snapshot";
+          const url = forceRefresh ? "/api/snapshot?refresh=1" +
+            (repoPath ? "&repo_path=" + encodeURIComponent(repoPath) : "") : "/api/snapshot";
           const res = await fetch(url, { cache: "no-store" });
           if (!res.ok) throw new Error("HTTP " + res.status);
           const snapshot = await res.json();
           applySnapshot(snapshot);
           if (forceRefresh) {
-            const failedRepo = snapshot.repos.find(repo => repo.forge_error);
-            const problem = (failedRepo && failedRepo.forge_error) || snapshot.warnings[0];
+            const failedRepo = snapshot.repos.find((repo) => repo.forge_error && (!repoPath || repo.repo_path === repoPath));
+            const problem = failedRepo && failedRepo.remote_unavailable
+              ? tr("仍无法访问远端仓库", "Remote repository still unavailable")
+              : (failedRepo && failedRepo.forge_error) || (!repoPath && snapshot.warnings[0]);
             if (problem) showToast(tr("同步提示：", "Sync notice: ") + problem, "err");
             else showToast(snapshot.local_only ? tr("已刷新本地工作树", "Local worktrees refreshed") : tr("远端同步已完成", "Remote sync complete"));
           }
@@ -7471,6 +7619,14 @@
           setStatusPopover(false);
           return;
         }
+        const repoTarget = e.target.closest("[data-view-repo]");
+        if (repoTarget) {
+          setStatusPopover(false);
+          state.selectedRepo = repoTarget.dataset.viewRepo;
+          renderAll(true);
+          document.getElementById("repo-remote-alerts").scrollIntoView({ block: "nearest" });
+          return;
+        }
         const setupTarget = e.target.closest("[data-popover-open-setup]");
         if (setupTarget) {
           const fg = setupTarget.getAttribute("data-popover-open-setup") || "";
@@ -7498,6 +7654,78 @@
 
       document.getElementById("sync-btn").addEventListener("click", () => {
         fetchSnapshot(true);
+      });
+
+      const repoActions = document.getElementById("repo-actions");
+      const repoRemoveDialog = document.getElementById("repo-remove-dialog");
+      const repoRemoveConfirm = document.getElementById("repo-remove-confirm");
+      const repoRemoveCancel = document.getElementById("repo-remove-cancel");
+      const repoRemoveError = document.getElementById("repo-remove-error");
+
+      function openRepoRemove(repoPath) {
+        const snap = state.snapshot;
+        const repo = snap && snap.global && snap.repos.find((r) => r.repo_path === repoPath);
+        if (!repo) return;
+        repoActions.open = false;
+        repoRemoveDialog.dataset.repo = repo.repo_path;
+        document.getElementById("repo-remove-title").textContent = tr(
+          "从看板移除 " + repo.repo_name + "？", "Remove " + repo.repo_name + " from the board?"
+        );
+        document.getElementById("repo-remove-description").textContent = tr(
+          "Radar 将停止在全局看板跟踪此仓库。本地仓库、工作树和未提交改动会保留。",
+          "Radar will stop tracking this repository on the global board. The local repository, worktrees, and uncommitted changes are kept."
+        );
+        document.getElementById("repo-remove-path").textContent = repo.repo_path;
+        repoRemoveError.hidden = true;
+        repoRemoveCancel.textContent = tr("取消", "Cancel");
+        repoRemoveConfirm.textContent = tr("移除", "Remove");
+        repoRemoveDialog.showModal();
+      }
+
+      document.getElementById("repo-remove-open").addEventListener("click", () => openRepoRemove(state.selectedRepo));
+      document.getElementById("repo-remote-alerts").addEventListener("click", (event) => {
+        const retry = event.target.closest("[data-retry-repo]");
+        if (retry) fetchSnapshot(true, retry.dataset.retryRepo);
+        const remove = event.target.closest("[data-remove-repo]");
+        if (remove) openRepoRemove(remove.dataset.removeRepo);
+      });
+      repoRemoveCancel.addEventListener("click", () => repoRemoveDialog.close());
+      repoRemoveDialog.addEventListener("cancel", (event) => {
+        if (repoRemoveConfirm.disabled) event.preventDefault();
+      });
+      repoRemoveDialog.addEventListener("close", () => {
+        if (!repoActions.hidden) document.getElementById("repo-actions-trigger").focus();
+      });
+      repoRemoveConfirm.addEventListener("click", async () => {
+        repoRemoveConfirm.disabled = repoRemoveCancel.disabled = true;
+        repoRemoveConfirm.textContent = tr("正在移除…", "Removing…");
+        repoRemoveError.hidden = true;
+        try {
+          const res = await fetch("/api/repo/remove", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-IDD-Request": "1" },
+            body: JSON.stringify({ repo_path: repoRemoveDialog.dataset.repo })
+          });
+          if (!res.ok || !(await res.json()).ok) throw new Error("HTTP " + res.status);
+          state.selectedRepo = "ALL";
+          state.inspectedKey = null;
+          repoRemoveDialog.close();
+          await fetchSnapshot(false);
+          showToast(tr("已从看板移除，本地仓库已保留。", "Removed from the board. The local repository was kept."));
+          document.querySelector('#repo-pills [data-repo="ALL"]')?.focus();
+        } catch {
+          repoRemoveError.textContent = tr(
+            "无法保存仓库索引。仓库仍在看板中，可以重试。",
+            "Couldn't save the repository index. The repository is still on the board. Try again."
+          );
+          repoRemoveError.hidden = false;
+        } finally {
+          repoRemoveConfirm.disabled = repoRemoveCancel.disabled = false;
+          repoRemoveConfirm.textContent = tr("移除", "Remove");
+        }
+      });
+      document.addEventListener("click", (event) => {
+        if (repoActions.open && !repoActions.contains(event.target)) repoActions.open = false;
       });
 
       document.getElementById("theme-btn").addEventListener("click", () => {
@@ -7550,6 +7778,12 @@
       document.getElementById("view-list").addEventListener("click", () => setViewMode("list"));
 
       document.addEventListener("keydown", (e) => {
+        if (repoRemoveDialog.open) return;
+        if (e.key === "Escape" && repoActions.open) {
+          repoActions.open = false;
+          document.getElementById("repo-actions-trigger").focus();
+          return;
+        }
         const tag = (e.target && e.target.tagName) || "";
         const inInput = tag === "INPUT" || tag === "TEXTAREA" || (e.target && e.target.isContentEditable);
         if (e.key === "Escape") {

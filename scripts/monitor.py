@@ -18,6 +18,7 @@ import urllib.parse
 from forge import (
     ForgeAuthError,
     ForgeError,
+    ForgeRepoUnavailable,
     build_issue_web_url,
     build_repo_web_url,
     evaluate_repo_init_settings,
@@ -1081,6 +1082,7 @@ class ForgeSnapshotCache:
             getattr(forge, "api_base", "") or (forge.spec.api_base if forge.spec else "")
         ).rstrip("/")
         forge_error = ""
+        remote_unavailable: dict[str, str] | None = None
         mr_label = forge.mr_label
         mr_prefix = forge.mr_prefix
         open_issues: list[dict[str, Any]] = []
@@ -1125,6 +1127,14 @@ class ForgeSnapshotCache:
                 "token_url": exc.token_url,
             }
             warnings.append(f"{exc}（已降级为本地工作树视图）")
+        except ForgeRepoUnavailable as exc:
+            forge_error = "远端仓库无法访问，当前显示本地数据。"
+            spec = forge.spec
+            remote_unavailable = {
+                "project_path": getattr(forge, "project_path", spec.project_path if spec else main_worktree.name),
+                "detail": str(exc),
+            }
+            warnings.append(forge_error)
         except ForgeError as exc:
             forge_error = str(exc).splitlines()[0].strip()
             warnings.append(f"{exc}（已降级为本地工作树视图）")
@@ -1134,6 +1144,7 @@ class ForgeSnapshotCache:
             "forge_host": forge_host,
             "forge_api_base": forge_api_base,
             "forge_error": forge_error,
+            "remote_unavailable": remote_unavailable,
             "mr_label": mr_label,
             "mr_prefix": mr_prefix,
             "forge_connected": forge_connected,
@@ -1939,6 +1950,7 @@ def collect_repo_snapshot(
         "forge_host": str(forge_info.get("forge_host") or (remote_spec.host if remote_spec else "")),
         "forge_api_base": str(forge_info.get("forge_api_base") or (remote_spec.api_base.rstrip("/") if remote_spec else "")),
         "forge_error": str(forge_info.get("forge_error") or ""),
+        "remote_unavailable": forge_info.get("remote_unavailable"),
         "forge_connected": forge_connected,
         "forge_syncing": bool(forge_info.get("syncing")),
         "auth_alert": forge_info.get("auth_alert"),
@@ -2202,7 +2214,7 @@ def _build_forge_connections(
             bucket["auth_error_repos"] += 1
         elif forge_err:
             bucket["error_repos"] += 1
-        if not snap.get("forge_connected") and not bucket["error"]:
+        if not snap.get("forge_connected") and not bucket["error"] and not snap.get("remote_unavailable"):
             if forge_err:
                 bucket["error"] = forge_err
             elif has_auth_alert:

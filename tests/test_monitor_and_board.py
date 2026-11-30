@@ -35,6 +35,7 @@ if str(SCRIPTS_DIR) not in sys.path:
 
 from local_http import LocalHTTPServer
 import board_ui  # noqa: E402
+import forge
 import repo_registry
 import monitor  # noqa: E402
 
@@ -129,7 +130,7 @@ class TestMonitorAndBoard(unittest.TestCase):
             check=True,
         )
 
-    def test_global_repo_registry_auto_registers_lists_prunes_and_removes(self) -> None:
+    def test_repo_monitoring_registry_auto_registers_lists_prunes_and_removes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             cfg = root / "config"
@@ -155,6 +156,119 @@ class TestMonitorAndBoard(unittest.TestCase):
             self._run(env_a, root, "repos", "remove", str(repo_a))
             after = json.loads(self._run(env_a, root, "repos", "list", "--json").stdout)
             self.assertEqual(after["repos"], [])
+            direct = json.loads(self._run(env_a, repo_a, "status", "--local-only", "--json").stdout)
+            self.assertEqual(direct["repo_path"], str(repo_a.resolve()))
+            self.assertEqual(json.loads(self._run(env_a, root, "repos", "list", "--json").stdout)["repos"], [])
+            self._run(env_a, repo_a, "repos", "add", ".", "--no-repo-init")
+            restored = json.loads(self._run(env_a, root, "repos", "list", "--json").stdout)
+            self.assertEqual([entry["name"] for entry in restored["repos"]], ["alpha-app"])
+
+    def test_repo_monitoring_board_removal_persists_and_preserves_local_changes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / "config"
+            repo, _, _, env = _create_repo_harness(root / "harness", "demo", config)
+            self._run(env, repo, "repos", "add", ".", "--no-repo-init")
+            worktree = root / "local-worktree"
+            subprocess.run(["git", "-C", str(repo), "worktree", "add", "-b", "feat/local", str(worktree)],
+                           check=True, capture_output=True)
+            dirty = worktree / "unfinished.txt"
+            dirty.write_text("unfinished", encoding="utf-8")
+            snapshot_cache = board_ui._SnapshotCoalescer(ttl_seconds=60.0)
+            handler = functools.partial(
+                board_ui.BoardRequestHandler, cache=monitor.ForgeSnapshotCache(), root=root,
+                global_mode=True, local_only=True, version="test", snapshot_cache=snapshot_cache,
+            )
+            with mock.patch.dict(os.environ, {"IDD_CONFIG_DIR": str(config)}):
+                with LocalHTTPServer(("127.0.0.1", 0), handler) as server:
+                    thread = threading.Thread(target=server.serve_forever, daemon=True)
+                    thread.start()
+                    base_url = f"http://127.0.0.1:{server.server_address[1]}"
+
+                    def remove(path: Path, *, send_header: bool = True) -> tuple[int, dict]:
+                        headers = {"X-IDD-Request": "1"} if send_header else {}
+                        req = urllib.request.Request(base_url + "/api/repo/remove", method="POST", headers=headers,
+                                                     data=json.dumps({"repo_path": str(path)}).encode())
+                        try:
+                            response = urllib.request.urlopen(req, timeout=5)
+                        except urllib.error.HTTPError as exc:
+                            response = exc
+                        with response:
+                            return response.status, json.load(response)
+
+                    def repo_names() -> list[str]:
+                        with urllib.request.urlopen(base_url + "/api/snapshot", timeout=5) as response:
+                            return [item["repo_name"] for item in json.load(response)["repos"]]
+
+                    try:
+                        self.assertEqual(repo_names(), ["demo"])
+                        self.assertEqual(remove(repo, send_header=False)[0], 403)
+                        self.assertEqual(remove(worktree)[0], 404)
+                        with mock.patch.object(repo_registry, "atomic_write_json", side_effect=OSError("read only")):
+                            self.assertEqual(remove(repo)[0], 500)
+                            self.assertEqual(repo_names(), ["demo"])
+                        self.assertEqual(remove(repo), (200, {"ok": True}))
+                        self.assertEqual(remove(repo), (200, {"ok": True}))
+                        self.assertEqual(repo_names(), [])
+                        retry_url = base_url + "/api/snapshot?" + urllib.parse.urlencode(
+                            {"refresh": 1, "repo_path": str(repo.resolve())}
+                        )
+                        with self.assertRaises(urllib.error.HTTPError) as error:
+                            urllib.request.urlopen(retry_url, timeout=5)
+                        self.assertEqual(error.exception.code, 404)
+                        repo_registry.set_repo_init_meta(repo, "aligned")
+                        self.assertEqual(repo_registry.load_registered_repos(), [])
+                        self.assertEqual(dirty.read_text(encoding="utf-8"), "unfinished")
+                        self.assertTrue((repo / ".git").is_dir())
+                        handler.keywords.update(root=worktree, global_mode=False)
+                        snapshot_cache.invalidate()
+                        self.assertEqual(remove(repo)[0], 403)
+                        with urllib.request.urlopen(retry_url, timeout=5) as resp:
+                            scoped = json.load(resp)
+                        self.assertFalse(scoped["global"])
+                        self.assertEqual(scoped["repos"][0]["repo_path"], str(repo.resolve()))
+                        self.assertEqual(repo_registry.load_registered_repos(), [])
+                    finally:
+                        server.shutdown()
+                        thread.join()
+
+    def test_remote_unavailable_distinguishes_missing_github_repo_from_auth_and_network(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / "config"
+            repo, _, _, _ = _create_repo_harness(root / "harness", "Bob", config)
+            with mock.patch.dict(os.environ, {"IDD_CONFIG_DIR": str(config)}):
+                gh = forge.GitHubForge(repo, forge.parse_remote_url("https://github.com/example/Bob.git"))
+                for stderr, unavailable, auth in (
+                    ("GraphQL: Could not resolve to a Repository with the name 'example/Bob'. (repository)", True, False),
+                    ("dial tcp: i/o timeout", False, False),
+                    ("HTTP 401: Bad credentials", False, True),
+                ):
+                    with self.subTest(stderr=stderr), mock.patch.object(monitor, "get_forge", return_value=gh):
+                        with mock.patch.object(forge, "_run", return_value=subprocess.CompletedProcess([], 1, "", stderr)):
+                            data = monitor.ForgeSnapshotCache(ttl_seconds=0).get(repo, has_origin=True)
+                        self.assertEqual(bool(data["remote_unavailable"]), unavailable)
+                        self.assertEqual(bool(data["auth_alert"]), auth)
+                        if unavailable:
+                            self.assertEqual(data["remote_unavailable"], {"project_path": "example/Bob", "detail": stderr})
+                            self.assertNotIn(stderr, data["forge_error"])
+                            self.assertNotIn(stderr, " ".join(data["warnings"]))
+                        elif not auth:
+                            self.assertIn(stderr, data["forge_error"])
+
+    def test_remote_unavailable_distinguishes_gitlab_project_from_other_not_found_errors(self) -> None:
+        spec = forge.parse_remote_url("https://gitlab.com/team/Bob.git")
+        client = forge.GitLabForge(Path.cwd(), spec, {"token": "mock"})
+        for message, expected_type in (
+            ("GitLab API 请求失败（HTTP 404）：404 Project Not Found", forge.ForgeRepoUnavailable),
+            ("GitLab API 请求失败（HTTP 404）：Issue not found", forge.ForgeError),
+        ):
+            with self.subTest(message=message), mock.patch.object(
+                client, "_request", side_effect=forge.ForgeError(message, http_status=404)
+            ):
+                with self.assertRaises(forge.ForgeError) as error:
+                    client.list_open_issues()
+                self.assertIs(type(error.exception), expected_type)
 
     def test_auto_global_status_from_non_git_dir_and_worktree_live_pulse(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

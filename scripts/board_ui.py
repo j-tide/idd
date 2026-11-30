@@ -410,7 +410,7 @@ class BoardRequestHandler(LocalRequestHandler):
 
     def _target_repos(self) -> list[Path]:
         if not self.global_mode and self.root is not None:
-            return [self.root]
+            return [resolve_main_worktree(self.root) or self.root]
         return [Path(r["path"]) for r in repo_registry.load_registered_repos()]
 
     def _invalidate_snapshot_cache(self) -> None:
@@ -480,12 +480,19 @@ class BoardRequestHandler(LocalRequestHandler):
         if parsed.path == "/api/snapshot":
             params = urllib.parse.parse_qs(parsed.query)
             force_refresh = params.get("refresh", ["0"])[0] in ("1", "true", "yes")
+            raw_repo = params.get("repo_path", [""])[0]
             produce = partial(_board_snapshot, self.root, self.global_mode, self.local_only, self.cache)
             try:
                 if force_refresh:
+                    targets = self._target_repos()
+                    if raw_repo:
+                        targets = [p for p in targets if str(p.resolve()) == raw_repo]
+                        if not targets:
+                            self._send_json(HTTPStatus.NOT_FOUND, {"error": "仓库不在当前监控范围内"})
+                            return
                     monitor.invalidate_monitor_caches()
                     if not self.local_only and self.cache.ttl_seconds > 0:
-                        if not self.cache.refresh_now(self._target_repos(), timeout=45.0):
+                        if not self.cache.refresh_now(targets, timeout=45.0):
                             self._send_json(HTTPStatus.GATEWAY_TIMEOUT, {"error": "等待远端同步超时"})
                             return
                 if self.snapshot_cache is not None:
@@ -588,6 +595,27 @@ class BoardRequestHandler(LocalRequestHandler):
                     "auth": auth_status,
                 },
             )
+            return
+
+        if parsed.path == "/api/repo/remove":
+            if not self.global_mode:
+                self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "请在全局看板管理监控仓库"})
+                return
+            payload = self._read_json_body()
+            raw_path = payload.get("repo_path") if payload else None
+            if not isinstance(raw_path, str) or not Path(raw_path).is_absolute() or "\x00" in raw_path:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "无效的仓库路径"})
+                return
+            try:
+                removed = repo_registry.unregister_repo(Path(raw_path), exact=True)
+            except (OSError, RuntimeError):
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "无效的仓库路径"})
+                return
+            if not removed:
+                self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "仓库不在监控索引中"})
+                return
+            self._invalidate_snapshot_cache()
+            self._send_json(HTTPStatus.OK, {"ok": True})
             return
 
         if parsed.path == "/api/repo/init":
