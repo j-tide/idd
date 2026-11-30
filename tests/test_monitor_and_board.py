@@ -129,61 +129,6 @@ class TestMonitorAndBoard(unittest.TestCase):
             check=True,
         )
 
-    def test_task_field_warnings_group_files_without_changing_other_warnings(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            config = root / "config"
-            repo, _, _, env = _create_repo_harness(root / "harness", "sample", config)
-            worktree = root / "config-worktree"
-            subprocess.run(
-                ["git", "-C", str(repo), "worktree", "add", "-b", "fix/42-config", str(worktree)],
-                check=True, capture_output=True,
-            )
-            path = "TASK/42-config/TASK-01-config.md"
-            for checkout, text in (
-                (repo, "# Main task\n\n- Status: unknown-value\n"),
-                (worktree, "# Worktree task\n\n- Issue: 42-config\n- Status: in_progress\n- Depends on: none\n"),
-            ):
-                task = checkout / path
-                task.parent.mkdir(parents=True)
-                task.write_text(text, encoding="utf-8")
-            (repo / path).with_name("TASK-02-valid.md").write_text(
-                "# Valid task\n\n- Goal: 42-config\n- Status: planned\n- Depends on: none\n- Test: manual\n",
-                encoding="utf-8",
-            )
-            (repo / path).with_name("TASK-03-unreadable.md").write_bytes(b"\xff")
-            cli = json.loads(self._run(env, repo, "status", "--local-only", "--json").stdout)
-            self.assertTrue(any("缺少头部字段：Issue" in warning for warning in cli["warnings"]))
-            handler = functools.partial(
-                board_ui.BoardRequestHandler, cache=monitor.ForgeSnapshotCache(), root=None,
-                global_mode=True, local_only=True, version="test",
-            )
-            with mock.patch.dict(os.environ, {"IDD_CONFIG_DIR": str(config)}):
-                with LocalHTTPServer(("127.0.0.1", 0), handler) as server:
-                    thread = threading.Thread(target=server.serve_forever, daemon=True)
-                    thread.start()
-                    try:
-                        url = f"http://127.0.0.1:{server.server_address[1]}/api/snapshot"
-                        with urllib.request.urlopen(url, timeout=5) as resp:
-                            snapshot = json.load(resp)
-                        notices = snapshot["task_field_warnings"]
-                        self.assertEqual([notice["path"] for notice in notices], [path, path])
-                        self.assertEqual(
-                            {notice["worktree"]: notice["fields"] for notice in notices},
-                            {str(repo.resolve()): ["Issue", "Depends on", "Test"], str(worktree.resolve()): ["Test"]},
-                        )
-                        self.assertTrue(all(notice["repo_path"] == str(repo.resolve()) for notice in notices))
-                        self.assertEqual(
-                            snapshot["warnings"],
-                            [
-                                "[sample] [sample] TASK/42-config/TASK-01-config.md: 状态无法确定：unknown-value",
-                                "[sample] [sample] TASK/42-config/TASK-03-unreadable.md: 读取失败：UnicodeDecodeError",
-                            ],
-                        )
-                    finally:
-                        server.shutdown()
-                        thread.join()
-
     def test_global_repo_registry_auto_registers_lists_prunes_and_removes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -919,6 +864,61 @@ class TestMonitorAndBoard(unittest.TestCase):
         handler.local_only = True
         handler.version = "0.0.3"
         return handler
+
+    def test_task_field_warnings_group_files_without_changing_other_warnings(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / "config"
+            repo, _, _, env = _create_repo_harness(root / "harness", "sample", config)
+            worktree = root / "config-worktree"
+            subprocess.run(
+                ["git", "-C", str(repo), "worktree", "add", "-b", "fix/42-config", str(worktree)],
+                check=True, capture_output=True,
+            )
+            path = "TASK/42-config/TASK-01-config.md"
+            for checkout, text in (
+                (repo, "# Main task\n\n- Status: unknown-value\n"),
+                (worktree, "# Worktree task\n\n- Issue: 42-config\n- Status: in_progress\n- Depends on: none\n"),
+            ):
+                task = checkout / path
+                task.parent.mkdir(parents=True)
+                task.write_text(text, encoding="utf-8")
+            (repo / path).with_name("TASK-02-valid.md").write_text(
+                "# Valid task\n\n- Goal: 42-config\n- Status: planned\n- Depends on: none\n- Test: manual\n",
+                encoding="utf-8",
+            )
+            (repo / path).with_name("TASK-03-unreadable.md").write_bytes(b"\xff")
+            cli = json.loads(self._run(env, repo, "status", "--local-only", "--json").stdout)
+            self.assertTrue(any("缺少头部字段：Issue" in warning for warning in cli["warnings"]))
+            handler = functools.partial(
+                board_ui.BoardRequestHandler, cache=monitor.ForgeSnapshotCache(), root=None,
+                global_mode=True, local_only=True, version="test",
+            )
+            with mock.patch.dict(os.environ, {"IDD_CONFIG_DIR": str(config)}):
+                with LocalHTTPServer(("127.0.0.1", 0), handler) as server:
+                    thread = threading.Thread(target=server.serve_forever, daemon=True)
+                    thread.start()
+                    try:
+                        url = f"http://127.0.0.1:{server.server_address[1]}/api/snapshot"
+                        with urllib.request.urlopen(url, timeout=5) as resp:
+                            snapshot = json.load(resp)
+                        notices = snapshot["task_field_warnings"]
+                        self.assertEqual([notice["path"] for notice in notices], [path, path])
+                        self.assertEqual(
+                            {notice["worktree"]: notice["fields"] for notice in notices},
+                            {str(repo.resolve()): ["Issue", "Depends on", "Test"], str(worktree.resolve()): ["Test"]},
+                        )
+                        self.assertTrue(all(notice["repo_path"] == str(repo.resolve()) for notice in notices))
+                        self.assertEqual(
+                            snapshot["warnings"],
+                            [
+                                "[sample] [sample] TASK/42-config/TASK-01-config.md: 状态无法确定：unknown-value",
+                                "[sample] [sample] TASK/42-config/TASK-03-unreadable.md: 读取失败：UnicodeDecodeError",
+                            ],
+                        )
+                    finally:
+                        server.shutdown()
+                        thread.join()
 
     def test_board_handler_ignores_client_disconnect_without_double_error(self) -> None:
         class _BrokenPipeWfile:

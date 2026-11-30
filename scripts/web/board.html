@@ -2024,6 +2024,13 @@
     .empty-cmds { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 14px; }
     .empty-cmd { font-family: var(--mono); font-size: 12px; padding: 5px 10px; border-radius: 7px; background: var(--bg-well); border: 1px solid var(--border); color: var(--text); }
 
+    .task-field-warnings:not([hidden]) { display: block; }
+    .task-field-warnings[hidden] { display: none; }
+    .task-field-warnings > summary { cursor: pointer; font-weight: 620; }
+    .task-field-warnings ul { display: grid; gap: 8px; margin: 10px 0 0; padding-inline-start: 20px; }
+    .task-field-warnings li { overflow-wrap: anywhere; }
+    .task-field-warnings li > code { color: var(--text); }
+    .task-field-warnings li > small { display: block; margin: 2px 0; color: var(--text-dim); }
     .warnings-box {
       display: flex;
       align-items: flex-start;
@@ -2035,13 +2042,6 @@
       color: var(--amber);
       font-size: 12px;
     }
-    .task-field-warnings:not([hidden]) { display: block; }
-    .task-field-warnings[hidden] { display: none; }
-    .task-field-warnings > summary { cursor: pointer; font-weight: 620; }
-    .task-field-warnings ul { display: grid; gap: 8px; margin: 10px 0 0; padding-inline-start: 20px; }
-    .task-field-warnings li { overflow-wrap: anywhere; }
-    .task-field-warnings li > code { color: var(--text); }
-    .task-field-warnings li > small { display: block; margin: 2px 0; color: var(--text-dim); }
     .auth-alert-box {
       display: flex;
       flex-direction: column;
@@ -6649,6 +6649,31 @@
         topWrap.innerHTML = authHtml + policyHtml;
       }
 
+      function renderTaskFieldWarnings(snap) {
+        const details = document.getElementById("task-field-warnings");
+        const repoPath = state.selectedRepo;
+        const notices = (snap.task_field_warnings || []).filter((notice) =>
+          repoPath === "ALL" || notice.repo_path === repoPath
+        );
+        if (details.dataset.repo !== repoPath || !notices.length) details.open = false;
+        details.dataset.repo = repoPath;
+        details.hidden = !notices.length;
+        const summary = details.querySelector("summary");
+        const count = notices.length;
+        summary.textContent = tr(
+          count + " 个任务缺少必填信息",
+          count + (count === 1 ? " task is missing required information" : " tasks are missing required information")
+        );
+        const list = details.querySelector("ul");
+        const markup = notices.map((notice) => "<li><code>" + escapeHtml(notice.path) +
+          "</code><small>" + escapeHtml(notice.repo_name + " · " + notice.worktree) + "</small>" +
+          escapeHtml(tr("缺少 ", "Missing ") + notice.fields.join(tr("、", ", "))) + "</li>").join("");
+        if (list._lastHtml !== markup) {
+          list._lastHtml = markup;
+          list.innerHTML = markup;
+        }
+      }
+
       function stripVolatilePulse(pulse) {
         if (!pulse || typeof pulse !== "object") return pulse;
         const copy = Object.assign({}, pulse);
@@ -6719,31 +6744,6 @@
           crk: state.cleanupRemovedKeys,
           cres: state.cleanupResults
         });
-      }
-
-      function renderTaskFieldWarnings(snap) {
-        const details = document.getElementById("task-field-warnings");
-        const repoPath = state.selectedRepo;
-        const notices = (snap.task_field_warnings || []).filter((notice) =>
-          repoPath === "ALL" || notice.repo_path === repoPath
-        );
-        if (details.dataset.repo !== repoPath || !notices.length) details.open = false;
-        details.dataset.repo = repoPath;
-        details.hidden = !notices.length;
-        const summary = details.querySelector("summary");
-        const count = notices.length;
-        summary.textContent = tr(
-          count + " 个任务缺少必填信息",
-          count + (count === 1 ? " task is missing required information" : " tasks are missing required information")
-        );
-        const list = details.querySelector("ul");
-        const markup = notices.map((notice) => "<li><code>" + escapeHtml(notice.path) +
-          "</code><small>" + escapeHtml(notice.repo_name + " · " + notice.worktree) + "</small>" +
-          escapeHtml(tr("缺少 ", "Missing ") + notice.fields.join(tr("、", ", "))) + "</li>").join("");
-        if (list._lastHtml !== markup) {
-          list._lastHtml = markup;
-          list.innerHTML = markup;
-        }
       }
 
       function renderAll(force) {
