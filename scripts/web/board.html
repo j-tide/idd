@@ -2042,6 +2042,43 @@
       color: var(--amber);
       font-size: 12px;
     }
+    .repo-actions { position: relative; }
+    .repo-actions summary { list-style: none; font-weight: 700; }
+    .repo-actions summary::-webkit-details-marker { display: none; }
+    .repo-action-menu {
+      position: absolute;
+      z-index: 5;
+      top: calc(100% + 5px);
+      left: 0;
+      width: max-content;
+      padding: 5px;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      background: var(--bg-solid);
+      box-shadow: var(--shadow-panel);
+    }
+    #repo-remove-dialog {
+      width: min(420px, calc(100% - 24px));
+      max-height: calc(100% - 24px);
+      padding: 20px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-card);
+      color: var(--text);
+      background: var(--bg-solid);
+      box-shadow: var(--shadow-panel);
+      overflow-wrap: anywhere;
+    }
+    #repo-remove-dialog::backdrop { background: rgb(15 23 42 / 48%); }
+    #repo-remove-dialog h2 { margin: 0 0 10px; font-size: 17px; }
+    #repo-remove-dialog p { margin: 0 0 12px; }
+    #repo-remove-dialog code {
+      display: block;
+      padding: 8px;
+      border-radius: 7px;
+      background: var(--bg-well);
+    }
+    #repo-remove-error { margin-top: 10px; color: var(--red); }
+    .repo-remove-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
     .auth-alert-box {
       display: flex;
       flex-direction: column;
@@ -2945,6 +2982,10 @@
             <h1 id="ws-title" class="ws-title">全局工作区</h1>
             <span id="scope-tag" class="ws-scope" style="display:none;"></span>
             <span id="ws-repo-link-wrap"></span>
+            <details id="repo-actions" class="repo-actions" hidden>
+              <summary id="repo-actions-trigger" class="icon-btn" aria-label="仓库操作">···</summary>
+              <div class="repo-action-menu"><button id="repo-remove-open" class="btn btn-xs btn-danger-soft" type="button">从看板移除</button></div>
+            </details>
           </div>
           <div class="ws-controls">
             <div id="search-wrap" class="sb-search">
@@ -3020,6 +3061,16 @@
   <div id="cleanup-confirm-overlay" class="modal-overlay am-confirm-overlay" aria-hidden="true">
     <div id="cleanup-confirm-modal" class="am-confirm-modal" role="alertdialog" aria-modal="true" aria-label="确认清理已合入工作树"></div>
   </div>
+  <dialog id="repo-remove-dialog" aria-labelledby="repo-remove-title" aria-describedby="repo-remove-description">
+    <h2 id="repo-remove-title"></h2>
+    <p id="repo-remove-description"></p>
+    <code id="repo-remove-path"></code>
+    <div id="repo-remove-error" role="alert" hidden></div>
+    <div class="repo-remove-actions">
+      <button id="repo-remove-cancel" class="btn" type="button" autofocus>取消</button>
+      <button id="repo-remove-confirm" class="btn btn-danger-soft" type="button">移除</button>
+    </div>
+  </dialog>
   <div id="inspector-overlay" class="inspector-overlay" aria-hidden="true"></div>
   <aside id="inspector-panel" class="inspector-panel" aria-label="任务详情抽屉" aria-hidden="true"></aside>
   <div id="toast-wrap" class="toast-wrap" aria-live="polite"></div>
@@ -4323,6 +4374,14 @@
         const logoEl = document.getElementById("ws-logo");
         const scopeEl = document.getElementById("scope-tag");
         const linkWrap = document.getElementById("ws-repo-link-wrap");
+        const actions = document.getElementById("repo-actions");
+        if (actions) {
+          actions.hidden = !snap.global || !activeRepo;
+          if (actions.dataset.repo !== state.selectedRepo) actions.open = false;
+          actions.dataset.repo = state.selectedRepo;
+          document.getElementById("repo-actions-trigger").setAttribute("aria-label", tr("仓库操作", "Repository actions"));
+          document.getElementById("repo-remove-open").textContent = tr("从看板移除", "Remove from board");
+        }
         if (activeRepo) {
           if (titleEl) titleEl.textContent = activeRepo.repo_name;
           if (logoEl) {
@@ -6806,6 +6865,9 @@
         clearTimeout(state.slowInitTimerId);
         state.slowInitTimerId = null;
         state.snapshot = nextSnap;
+        if (state.selectedRepo !== "ALL" && !nextSnap.repos.some((r) => r.repo_path === state.selectedRepo)) {
+          state.selectedRepo = "ALL";
+        }
         const liveRetainedKeys = new Set();
         for (const r of (nextSnap.repos || [])) {
           for (const w of (r.retained_idle_worktrees || [])) {
@@ -7500,6 +7562,72 @@
         fetchSnapshot(true);
       });
 
+      const repoActions = document.getElementById("repo-actions");
+      const repoRemoveDialog = document.getElementById("repo-remove-dialog");
+      const repoRemoveConfirm = document.getElementById("repo-remove-confirm");
+      const repoRemoveCancel = document.getElementById("repo-remove-cancel");
+      const repoRemoveError = document.getElementById("repo-remove-error");
+
+      function openRepoRemove(repoPath) {
+        const snap = state.snapshot;
+        const repo = snap && snap.global && snap.repos.find((r) => r.repo_path === repoPath);
+        if (!repo) return;
+        repoActions.open = false;
+        repoRemoveDialog.dataset.repo = repo.repo_path;
+        document.getElementById("repo-remove-title").textContent = tr(
+          "从看板移除 " + repo.repo_name + "？", "Remove " + repo.repo_name + " from the board?"
+        );
+        document.getElementById("repo-remove-description").textContent = tr(
+          "Radar 将停止在全局看板跟踪此仓库。本地仓库、工作树和未提交改动会保留。",
+          "Radar will stop tracking this repository on the global board. The local repository, worktrees, and uncommitted changes are kept."
+        );
+        document.getElementById("repo-remove-path").textContent = repo.repo_path;
+        repoRemoveError.hidden = true;
+        repoRemoveCancel.textContent = tr("取消", "Cancel");
+        repoRemoveConfirm.textContent = tr("移除", "Remove");
+        repoRemoveDialog.showModal();
+      }
+
+      document.getElementById("repo-remove-open").addEventListener("click", () => openRepoRemove(state.selectedRepo));
+      repoRemoveCancel.addEventListener("click", () => repoRemoveDialog.close());
+      repoRemoveDialog.addEventListener("cancel", (event) => {
+        if (repoRemoveConfirm.disabled) event.preventDefault();
+      });
+      repoRemoveDialog.addEventListener("close", () => {
+        if (!repoActions.hidden) document.getElementById("repo-actions-trigger").focus();
+      });
+      repoRemoveConfirm.addEventListener("click", async () => {
+        repoRemoveConfirm.disabled = repoRemoveCancel.disabled = true;
+        repoRemoveConfirm.textContent = tr("正在移除…", "Removing…");
+        repoRemoveError.hidden = true;
+        try {
+          const res = await fetch("/api/repo/remove", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-IDD-Request": "1" },
+            body: JSON.stringify({ repo_path: repoRemoveDialog.dataset.repo })
+          });
+          if (!res.ok || !(await res.json()).ok) throw new Error("HTTP " + res.status);
+          state.selectedRepo = "ALL";
+          state.inspectedKey = null;
+          repoRemoveDialog.close();
+          await fetchSnapshot(false);
+          showToast(tr("已从看板移除，本地仓库已保留。", "Removed from the board. The local repository was kept."));
+          document.querySelector('#repo-pills [data-repo="ALL"]')?.focus();
+        } catch {
+          repoRemoveError.textContent = tr(
+            "无法保存仓库索引。仓库仍在看板中，可以重试。",
+            "Couldn't save the repository index. The repository is still on the board. Try again."
+          );
+          repoRemoveError.hidden = false;
+        } finally {
+          repoRemoveConfirm.disabled = repoRemoveCancel.disabled = false;
+          repoRemoveConfirm.textContent = tr("移除", "Remove");
+        }
+      });
+      document.addEventListener("click", (event) => {
+        if (repoActions.open && !repoActions.contains(event.target)) repoActions.open = false;
+      });
+
       document.getElementById("theme-btn").addEventListener("click", () => {
         const cur = document.documentElement.getAttribute("data-theme") || "dark";
         const next = cur === "dark" ? "light" : "dark";
@@ -7550,6 +7678,12 @@
       document.getElementById("view-list").addEventListener("click", () => setViewMode("list"));
 
       document.addEventListener("keydown", (e) => {
+        if (repoRemoveDialog.open) return;
+        if (e.key === "Escape" && repoActions.open) {
+          repoActions.open = false;
+          document.getElementById("repo-actions-trigger").focus();
+          return;
+        }
         const tag = (e.target && e.target.tagName) || "";
         const inInput = tag === "INPUT" || tag === "TEXTAREA" || (e.target && e.target.isContentEditable);
         if (e.key === "Escape") {

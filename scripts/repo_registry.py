@@ -77,43 +77,11 @@ def _scan_registry(*, require_read: bool, require_write: bool) -> tuple[list[dic
             raw_items = _read_raw_repos_unlocked(required=require_read)
             if raw_items is None:
                 return [], 0
-            seen: dict[str, dict[str, Any]] = {}
-            dirty = False
-            missing: set[str] = set()
-
-            for item in raw_items:
-                raw_path = item["path"].strip()
-                try:
-                    resolved = Path(raw_path).expanduser().resolve()
-                except OSError:
-                    dirty = True
-                    continue
-                key = str(resolved)
-                exists_git = resolved.is_dir() and (resolved / ".git").exists()
-                if not exists_git:
-                    missing.add(key)
-                    dirty = True
-                    continue
-                ts = float(item.get("last_seen_at") or 0.0)
-                prev = seen.get(key)
-                if prev is not None:
-                    dirty = True
-                    if ts <= float(prev.get("last_seen_at") or 0.0):
-                        continue
-                elif key != raw_path:
-                    dirty = True
-                entry_out: dict[str, Any] = {
-                    "path": key,
-                    "name": str(item.get("name") or resolved.name),
-                    "last_seen_at": ts,
-                }
-                _copy_repo_init_fields(item, entry_out)
-                seen[key] = entry_out
-
+            seen, dirty, missing = _normalize_repos(raw_items)
             entries = sorted(seen.values(), key=_recency_key)
             if dirty:
                 _save_repos_unlocked(entries, required=require_write)
-            return entries, len(missing)
+            return [entry for entry in entries if entry.get("monitoring") is not False], missing
 
 
 def load_registered_repos(*, required: bool = False) -> list[dict[str, Any]]:
@@ -128,33 +96,40 @@ def prune_registered_repos() -> tuple[int, int]:
     return removed, len(entries)
 
 
-def _active_entries(raw_items: list[dict[str, Any]]) -> tuple[dict[str, dict[str, Any]], bool]:
-    """Normalize existing repositories before updating a registration or merge-policy record."""
+def _normalize_repos(raw_items: list[dict[str, Any]]) -> tuple[dict[str, dict[str, Any]], bool, int]:
+    """Normalize active repositories and retain explicit monitoring exclusions."""
     by_path: dict[str, dict[str, Any]] = {}
-    needs_cleanup = False
+    dirty = False
+    missing: set[str] = set()
     for item in raw_items:
         try:
-            p = Path(item["path"]).expanduser().resolve()
+            path = Path(item["path"].strip()).expanduser().resolve()
         except OSError:
-            needs_cleanup = True
+            dirty = True
             continue
-        if p.is_dir() and (p / ".git").exists():
-            p_str = str(p)
-            if p_str != item["path"] or p_str in by_path:
-                needs_cleanup = True
-            rec: dict[str, Any] = {
-                "path": p_str,
-                "name": str(item.get("name") or p.name),
-                "last_seen_at": float(item.get("last_seen_at") or 0.0),
-            }
-            _copy_repo_init_fields(item, rec)
-            by_path[p_str] = rec
-        else:
-            needs_cleanup = True
-    return by_path, needs_cleanup
+        key = str(path)
+        paused = item.get("monitoring") is False
+        if not paused and not (path.is_dir() and (path / ".git").exists()):
+            missing.add(key)
+            dirty = True
+            continue
+        ts = float(item.get("last_seen_at") or 0.0)
+        prev = by_path.get(key)
+        if key != item["path"] or prev is not None:
+            dirty = True
+        if prev is not None and ts <= prev["last_seen_at"]:
+            continue
+        entry = {"path": key, "name": str(item.get("name") or path.name), "last_seen_at": ts}
+        if paused:
+            entry["monitoring"] = False
+        _copy_repo_init_fields(item, entry)
+        by_path[key] = entry
+    return by_path, dirty, len(missing)
 
 
-def register_repo(main_worktree: Path, *, min_touch_interval: float = 0.0, required: bool = False) -> dict[str, Any]:
+def register_repo(
+    main_worktree: Path, *, min_touch_interval: float = 0.0, required: bool = False, explicit: bool = False,
+) -> dict[str, Any]:
     """Register or touch a repository main worktree in `repos.json`."""
     resolved = main_worktree.expanduser().resolve()
     key = str(resolved)
@@ -166,10 +141,13 @@ def register_repo(main_worktree: Path, *, min_touch_interval: float = 0.0, requi
             raw_items = _read_raw_repos_unlocked(required=required)
             if raw_items is None:
                 return entry
-            by_path, needs_cleanup = _active_entries(raw_items)
+            by_path, needs_cleanup, _ = _normalize_repos(raw_items)
             prev_entry = by_path.get(key)
+            if not explicit and prev_entry is not None and prev_entry.get("monitoring") is False:
+                return dict(prev_entry)
             if (
                 prev_entry is not None
+                and not explicit
                 and not needs_cleanup
                 and min_touch_interval > 0.0
                 and (now - float(prev_entry.get("last_seen_at") or 0.0)) < min_touch_interval
@@ -228,7 +206,7 @@ def set_repo_init_meta(
             raw_items = _read_raw_repos_unlocked()
             if raw_items is None:
                 return
-            by_path, _ = _active_entries(raw_items)
+            by_path, _, _ = _normalize_repos(raw_items)
             target = by_path.get(key) or {"path": key, "name": resolved.name, "last_seen_at": now}
             if normalized:
                 target["repo_init_state"] = normalized
@@ -252,29 +230,30 @@ def set_repo_init_meta(
             _save_repos_unlocked(entries)
 
 
-def unregister_repo(target: Path) -> bool:
-    """Remove a repository (matched by path or containing main worktree) from `repos.json`."""
+def unregister_repo(target: Path, *, exact: bool = False) -> bool:
+    """Stop global monitoring for a known path, including on future auto-registration."""
     resolved = target.expanduser().resolve()
     candidates = {str(resolved)}
-    main_wt = resolve_main_worktree(resolved)
-    if main_wt is not None:
-        candidates.add(str(main_wt))
+    if not exact:
+        main_wt = resolve_main_worktree(resolved)
+        if main_wt is not None:
+            candidates.add(str(main_wt))
 
     with _REPOS_LOCK:
         with config_file_lock(get_config_dir() / ".repos.lock"):
-            raw_items = _read_raw_repos_unlocked(required=True) or ()
-            kept: list[dict[str, Any]] = []
-            removed = False
+            raw_items = _read_raw_repos_unlocked(required=True) or []
+            found = False
+            changed = False
             for item in raw_items:
                 try:
                     p_str = str(Path(item["path"]).expanduser().resolve())
                 except OSError:
                     p_str = item["path"].strip()
                 if p_str in candidates:
-                    removed = True
-                else:
-                    kept.append(item)
-            if removed:
-                kept.sort(key=_recency_key)
-                _save_repos_unlocked(kept, required=True)
-            return removed
+                    found = True
+                    if item.get("monitoring") is not False:
+                        item["monitoring"] = False
+                        changed = True
+            if changed:
+                _save_repos_unlocked(raw_items, required=True)
+            return found

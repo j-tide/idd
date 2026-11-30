@@ -1146,7 +1146,7 @@ def cmd_repos(args: argparse.Namespace) -> int:
             main_wt = resolve_main_worktree(Path(raw))
             if main_wt is None:
                 raise IddError(f"路径不是有效的 Git 仓库：{raw}")
-            entry = repo_registry.register_repo(main_wt, required=True)
+            entry = repo_registry.register_repo(main_wt, required=True, explicit=True)
             has_origin = run_cmd(["git", "-C", str(main_wt), "remote", "get-url", "origin"], check=False).returncode == 0
             hint = _maybe_check_first_time_repo_init(main_wt, has_origin=has_origin, auto_apply=auto_apply)
             if hint:
@@ -1171,7 +1171,7 @@ def cmd_repos(args: argparse.Namespace) -> int:
         if args.json:
             print(json.dumps({"removed": str(target.expanduser().resolve())}, ensure_ascii=False, indent=2))
         else:
-            print(f"已移除仓库索引：{target.expanduser().resolve()}")
+            print(f"已停止全局监控：{target.expanduser().resolve()}")
         return 0
 
     if subcmd == "prune":

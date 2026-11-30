@@ -590,6 +590,29 @@ class BoardRequestHandler(LocalRequestHandler):
             )
             return
 
+        if parsed.path == "/api/repo/remove":
+            if not self.global_mode:
+                self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "请在全局看板管理监控仓库"})
+                return
+            payload = self._read_json_body()
+            raw_path = payload.get("repo_path") if payload else None
+            if not isinstance(raw_path, str) or not Path(raw_path).is_absolute() or "\x00" in raw_path:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "无效的仓库路径"})
+                return
+            try:
+                removed = repo_registry.unregister_repo(Path(raw_path), exact=True)
+            except LocalStateError:
+                raise
+            except (OSError, RuntimeError):
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "无效的仓库路径"})
+                return
+            if not removed:
+                self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "仓库不在监控索引中"})
+                return
+            self._invalidate_snapshot_cache()
+            self._send_json(HTTPStatus.OK, {"ok": True})
+            return
+
         if parsed.path == "/api/repo/init":
             payload = self._read_json_body()
             if payload is None:
