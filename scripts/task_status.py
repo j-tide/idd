@@ -14,6 +14,7 @@ from git_worktrees import list_worktrees
 
 STATUSES = ("planned", "in_progress", "blocked", "deferred", "cancelled", "done", "unknown")
 FIELD = re.compile(r"^- (Issue|Goal|Status|Depends on|Test):[ \t]*(.*)$")
+MISSING_FIELD_WARNING = "缺少头部字段："
 
 
 def parse_issue_number(raw_issue: str, dir_name: str = "") -> int | None:
@@ -61,9 +62,9 @@ def read_task(path: Path, task_root: Path) -> dict:
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeError) as exc:
-        lines = []
+        lines = None
         issues.append(f"读取失败：{type(exc).__name__}")
-    for line in lines:
+    for line in lines or ():
         if re.match(r"^##(?:\s|$)", line):
             break
         if line.startswith("# "):
@@ -76,12 +77,9 @@ def read_task(path: Path, task_root: Path) -> dict:
             else:
                 fields[key] = value.strip()
 
-    has_issue_or_legacy = bool(fields.get("Issue") or fields.get("Goal"))
-    if not has_issue_or_legacy:
-        issues.append("缺少头部字段：Issue")
-    for key in ("Status", "Depends on", "Test"):
-        if not fields.get(key):
-            issues.append(f"缺少头部字段：{key}")
+    missing_fields = [] if fields.get("Issue") or fields.get("Goal") else ["Issue"]
+    missing_fields.extend(key for key in ("Status", "Depends on", "Test") if not fields.get(key))
+    issues.extend(MISSING_FIELD_WARNING + key for key in missing_fields)
     issues.extend(f"重复头部字段：{key}" for key in sorted(duplicates))
 
     issue_dir = relative.parts[0]
@@ -117,7 +115,13 @@ def read_task(path: Path, task_root: Path) -> dict:
         "issue_number": issue_number,
         "test": fields.get("Test", ""),
         "issues": issues,
+        "missing_fields": missing_fields if lines is not None else [],
     }
+
+
+def format_task_warning(path: str, message: str, worktree: Path | None) -> str:
+    prefix = f"[{worktree.name}] " if worktree is not None else ""
+    return f"{prefix}{path}: {message}"
 
 
 def collect_task_entries(
@@ -142,8 +146,7 @@ def collect_task_entries(
         if open_only and counts["done"] == len(tasks):
             continue
         for task in tasks:
-            prefix = f"[{worktree.name}] " if worktree is not None else ""
-            warnings.extend(f"{prefix}{task['path']}: {issue}" for issue in task["issues"])
+            warnings.extend(format_task_warning(task["path"], issue, worktree) for issue in task["issues"])
         issue_number = next((t["issue_number"] for t in tasks if t["issue_number"] is not None), None)
         if issue_number is None:
             issue_number = parse_issue_number("", name)

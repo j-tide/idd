@@ -47,6 +47,7 @@ from worktree_cleanup import CleanupResult, inspect_worktree, remove_merged_work
 from board_events import BoardEvents
 import repo_registry
 import monitor  # noqa: E402
+import task_status
 from local_http import LocalHTTPServer, LocalRequestHandler, load_page_template
 from version import get_version  # noqa: E402
 
@@ -324,10 +325,32 @@ class _SnapshotCoalescer:
 def _board_snapshot(
     root: Path | None, global_mode: bool, local_only: bool, cache: monitor.ForgeSnapshotCache,
 ) -> dict[str, object]:
-    return monitor.collect_scope_snapshot(
+    """Group task field notices for the browser while retaining other snapshot warnings."""
+    snapshot = monitor.collect_scope_snapshot(
         root=root, global_mode=global_mode, open_only=False, local_only=local_only,
         forge_cache=cache, allow_stale_async=True,
     )
+    notices = []
+    field_warnings = set()
+    for repo in snapshot["repos"]:
+        for issue in repo["tasks"]:
+            worktree = Path(issue["worktree"]) if issue.get("worktree") else None
+            for task in issue["tasks"]:
+                for message in task["issues"]:
+                    if message.startswith(task_status.MISSING_FIELD_WARNING):
+                        warning = task_status.format_task_warning(task["path"], message, worktree)
+                        field_warnings.add(f"[{repo['repo_name']}] {warning}")
+                if task["missing_fields"]:
+                    notices.append({
+                        "repo_name": repo["repo_name"],
+                        "repo_path": repo["repo_path"],
+                        "worktree": str(worktree) if worktree else repo["repo_path"],
+                        "path": task["path"],
+                        "fields": task["missing_fields"],
+                    })
+    snapshot["task_field_warnings"] = notices
+    snapshot["warnings"] = [warning for warning in snapshot["warnings"] if warning not in field_warnings]
+    return snapshot
 
 
 class BoardRequestHandler(LocalRequestHandler):
