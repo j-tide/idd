@@ -59,6 +59,10 @@ class ForgeAuthError(ForgeError):
         self.token_url = token_url
 
 
+class ForgeRepoUnavailable(ForgeError):
+    """The platform cannot resolve or expose the repository to the current credentials."""
+
+
 @dataclass(frozen=True)
 class RemoteSpec:
     """Parsed Git remote coordinates for GitHub or self-hosted GitLab."""
@@ -376,6 +380,8 @@ class GitHubForge:
                     token_url=token_url,
                 )
             detail = (proc.stderr or proc.stdout or f"退出码 {proc.returncode}").strip()
+            if "could not resolve to a repository" in detail.casefold():
+                raise ForgeRepoUnavailable(detail)
             raise ForgeError(f"GitHub 查询失败：{detail}")
         raw_txt = proc.stdout.strip()
         if not raw_txt:
@@ -824,12 +830,17 @@ class GitLabForge:
         return self._normalize_issue(resp) if isinstance(resp, dict) else None
 
     def list_open_issues(self, limit: int = 100) -> list[dict[str, Any]] | None:
-        resp = self._request(
-            "GET",
-            f"/projects/{self.encoded_project}/issues",
-            query={"state": "opened", "per_page": limit},
-            check=True,
-        )
+        try:
+            resp = self._request(
+                "GET",
+                f"/projects/{self.encoded_project}/issues",
+                query={"state": "opened", "per_page": limit},
+            )
+        except ForgeError as exc:
+            detail = str(exc)
+            if (exc.http_status == 404 or "404" in detail) and "project not found" in detail.casefold():
+                raise ForgeRepoUnavailable(detail, http_status=404) from exc
+            raise
         if not isinstance(resp, list):
             return None
         return [self._normalize_issue(item) for item in resp]
