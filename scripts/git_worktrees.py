@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import subprocess
 
@@ -10,7 +11,14 @@ def default_worktree_root(main_worktree: Path) -> Path:
     return main_worktree.parent / f"{main_worktree.name}-worktrees"
 
 
-def read_git(cwd: Path, args: list[str], *, timeout: float | None = 10.0) -> subprocess.CompletedProcess[str] | None:
+def managed_worktree_root(main_worktree: Path) -> Path:
+    configured = os.environ.get("IDD_WORKTREE_ROOT", "").strip()
+    return Path(configured).expanduser().resolve() if configured else default_worktree_root(main_worktree)
+
+
+def read_git(
+    cwd: Path, args: list[str], *, timeout: float | None = 10.0, input_text: str | None = None,
+) -> subprocess.CompletedProcess[str] | None:
     """Run a read-only git command with `--no-optional-locks` to avoid index lock contention."""
     try:
         return subprocess.run(
@@ -18,6 +26,7 @@ def read_git(cwd: Path, args: list[str], *, timeout: float | None = 10.0) -> sub
             capture_output=True,
             text=True,
             timeout=timeout,
+            input=input_text,
         )
     except (OSError, subprocess.SubprocessError):
         return None
@@ -40,6 +49,8 @@ def list_worktrees(repo_root: Path, *, timeout: float | None = None) -> list[dic
                 entry["branch"] = line[len("branch "):].removeprefix("refs/heads/")
             elif line == "detached":
                 entry["branch"] = "(detached)"
+            elif line == "locked" or line.startswith("locked "):
+                entry["locked"] = line.removeprefix("locked").lstrip()
         if entry.get("path"):
             entries.append(entry)
     return entries

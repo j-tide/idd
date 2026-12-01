@@ -2567,7 +2567,7 @@ def render_watch_frame(
             extra = f" 等共 {len(backlog_rows)} 个" if len(backlog_rows) > 4 else ""
             lines.append(f"  待处理 Issue ({len(backlog_rows)}): {preview}{extra}")
         if retained:
-            lines.append(f"  已合入保留的工作树: {len(retained)} 个（工作区干净）")
+            lines.append(f"  保留的本地工作树: {len(retained)} 个")
 
     warnings = snapshot.get("warnings") or []
     if warnings:

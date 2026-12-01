@@ -32,7 +32,7 @@ metadata:
 | `idd pr [issue# \| slug] [--auto-merge \| --no-auto-merge]` / `idd mr ...` | 基于 `TASK` 与提交记录生成结构化描述（含 `Closes #<id>`）并创建/更新 PR 或 MR；若 `auto_merge` 生效则自动等待 CI 结算并直线合入 |
 | `idd ci [issue# \| pr# \| !mr#] [--watch] [--logs] [--json]` | 查看 PR / MR 的 CI 状态并拉取失败 Job/Run 日志 |
 | `idd land [issue# \| slug] [--keep-tasks] [--force-unfinished-tasks] [--rm-worktree] [--auto] [--wait-ci] [--no-check-acceptance] [--dry-run]` | 自动 Rebase、汇总正文、清理 `TASK/<issue>/`、Squash 直线合入并自动勾选 Issue 验收标准（默认保留分支与工作树） |
-| `idd cleanup [--dry-run]` | 按需移除已合入且 HEAD 一致的干净工作树目录（保留所有分支） |
+| `idd cleanup [--dry-run]` | 预检或移除干净且已验证合入的工作树目录，保留提交历史 |
 | `idd repo-init [--apply]` | 检查或配置 GitHub / GitLab 为线性 Squash 合入策略（保留分支） |
 | `idd config [auto-merge on\|off\|status] [--json]` | 查看或切换全局 PR/MR 自动准入与自动合入开关（默认关闭） |
 | `idd auth login <host> --token <PAT>` / `status` / `logout` | 保存与检查自建 GitLab / GitHub 企业版主机凭据 |
@@ -241,7 +241,7 @@ Test: <简短命令或命令标签> — <结果>
    - GitLab 合入后根据 MR 结果和远端目标分支确认本次 MR 对应单父直线提交。自动合入仍在等待时报告待确认状态；
    - 合入真正完成后（非 `--auto` 挂起），默认自动勾选 Issue 正文「验收标准」节内的未勾选复选框并保底刷新进度块（可用 `--no-check-acceptance` 跳过）；
    - **默认保留本地 Worktree**（只有显式传入 `--rm-worktree` 时才顺带移除工作树目录，分支依然保留），并持有 `idd-main-git.lock` 安全将干净的主工作树 `main` 快进至最新。
-2. **释放本地工作树空间（按需手动）**：平时保留工作树便于回顾上下文；需要清理磁盘时手动运行 `idd cleanup`——它只删除工作树目录（**绝不删除分支**），且仅当工作区干净**且**本地 `HEAD` 与已合入 PR/MR 的 `headRefOid` 完全一致时才清理，避免误删合入后的本地新增提交。
+2. **释放本地工作树空间（按需手动）**：平时保留工作树便于回顾上下文；需要清理磁盘时手动运行 `idd cleanup`——看板和 CLI 都会核验文件状态及合入证据，移除前再复核。受管目录的游离 HEAD 精确匹配已合入 PR/MR 源提交时可以清理，必要时先创建本地标签。Claude 工作树的提交有主干历史证据时可以清理并保留其分支。
 3. **无远端 / 纯本地仓库回退**：按照[Issue 与 Git 协作流 · 纯本地回退](references/git-issue-workflow.md#纯本地无远端回退流程)在临时集成分支完成压缩、删除 `TASK/<issue>/`、变基并与主线 `git merge --ff-only`。
 4. 补录历史任务仍先读[补录流程](references/task-records.md#事后补录)，不得伪造事前记录。
 

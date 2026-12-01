@@ -973,6 +973,7 @@ class TestMonitorAndBoard(unittest.TestCase):
         handler.close_connection = False
         handler.wfile = wfile
         handler.cache = monitor.ForgeSnapshotCache(ttl_seconds=30.0)
+        handler.merged_cache = None
         handler.root = None
         handler.global_mode = False
         handler.local_only = True
@@ -2262,6 +2263,7 @@ class TestMonitorAndBoard(unittest.TestCase):
             "shortWorktreePath",
             "shortDirSlug",
             "collectRetainedWorktrees",
+            "isCleanupEligible",
             "getStageQuickCli",
             "buildHandoffPrompt",
             "resolveRepoMeta",
@@ -2342,7 +2344,8 @@ class TestMonitorAndBoard(unittest.TestCase):
                             branch: 'feat/33-ui',
                             issue_number: 33,
                             last_active_ago: '2 天前',
-                            last_commit_sha: '5f11a98'
+                            last_commit_sha: '5f11a98',
+                            cleanup: { status: 'eligible' }
                           }
                         ]
                       }
@@ -2468,12 +2471,12 @@ class TestMonitorAndBoard(unittest.TestCase):
                 assert.deepStrictEqual(readyItems.map((x) => x.issue_number), [41]);
                 state.readyOnly = false;
 
-                // 2. Expanding drawer reveals retained directory card with 已合入 badge and idd cleanup action
+                // 2. Expanding drawer reveals retained directory card with 可清理 badge and idd cleanup action
                 state.cleanupDrawerOpen = true;
                 const htmlExpanded = renderReposView(items, state.snapshot);
                 assert(htmlExpanded.includes('class="cleanup-body"'));
                 assert(htmlExpanded.includes('33-ui'));
-                assert(htmlExpanded.includes('已合入'));
+                assert(htmlExpanded.includes('可清理'));
                 assert(htmlExpanded.includes('data-copy-val="idd cleanup"'));
 
                 // 3. cleanupOnly mode filters to cleanable worktrees and shows per-repo idd cleanup button & prompt
@@ -2942,7 +2945,16 @@ class TestMonitorAndBoard(unittest.TestCase):
             subprocess.run(["git", "-C", str(wt_clean2), "push", "-u", "origin", "HEAD"], check=True, capture_output=True)
             head_clean2 = subprocess.run(["git", "-C", str(wt_clean2), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
 
+            subprocess.run(["git", "-C", str(wt_clean2), "switch", "--detach"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(repo), "branch", "-D", "feat/13-clean-two"], check=True, capture_output=True)
+            claude = repo / ".claude" / "worktrees" / "great-morse"
+            subprocess.run(
+                ["git", "-C", str(repo), "worktree", "add", "-b", "claude/great-morse", str(claude), "origin/main"],
+                check=True, capture_output=True,
+            )
             gh_state = json.loads(gh_state_file.read_text(encoding="utf-8"))
+            for issue in gh_state["issues"].values():
+                issue["state"] = "CLOSED"
             gh_state["prs"] = {
                 "100": {
                     "number": 100,
@@ -3002,7 +3014,7 @@ class TestMonitorAndBoard(unittest.TestCase):
             sub_env = dict(env)
             sub_env["PYTHONUNBUFFERED"] = "1"
             proc = subprocess.Popen(
-                [sys.executable, str(IDD_BIN), "board", "--host", "127.0.0.1", "--port", "0", "--local-only", "--no-open"],
+                [sys.executable, str(IDD_BIN), "board", "--host", "127.0.0.1", "--port", "0", "--forge-ttl", "0", "--no-open"],
                 cwd=str(outside_dir),
                 env=sub_env,
                 stdout=subprocess.PIPE,
@@ -3033,6 +3045,16 @@ class TestMonitorAndBoard(unittest.TestCase):
                         body = json.loads(err.read().decode("utf-8"))
                         err.close()
                         return err.code, body
+
+                with urllib.request.urlopen(f"{base_url}/api/snapshot", timeout=10) as res:
+                    snapshot = json.load(res)
+                repo_snapshot = next(row for row in snapshot["repos"] if row["repo_path"] == str(repo.resolve()))
+                previews = {row["name"]: row["cleanup"] for row in repo_snapshot["retained_idle_worktrees"]}
+                self.assertEqual(previews[wt_clean1.name]["status"], "eligible")
+                self.assertEqual(previews[wt_clean2.name]["status"], "eligible")
+                self.assertEqual(previews[wt_clean2.name]["head"], head_clean2)
+                self.assertEqual(previews[claude.name]["status"], "eligible")
+                self.assertEqual(previews[wt_ahead.name]["status"], "skipped_unmerged")
 
                 # 1. Missing CSRF -> 403
                 code_csrf, _ = _post_cleanup(
@@ -3088,16 +3110,35 @@ class TestMonitorAndBoard(unittest.TestCase):
                 self.assertTrue(res_idem["ok"])
                 self.assertEqual(res_idem["status"], "already_removed")
 
-                # 9. Clean merged worktree #2 removed, and _MergedChangesCache avoids redundant pr list calls
-                code_ok2, res_ok2 = _post_cleanup({"repo_path": str(repo), "worktree": str(wt_clean2)})
+                # An outdated confirmation cannot remove a checkout at another commit.
+                _, stale = _post_cleanup({"repo_path": str(repo), "worktree": str(wt_clean2), "head": head_clean1})
+                self.assertEqual(stale["status"], "rejected")
+                self.assertTrue(wt_clean2.exists())
+
+                # 9. Detached merged worktree is removed and its original HEAD is anchored by a local tag.
+                code_ok2, res_ok2 = _post_cleanup({
+                    "repo_path": str(repo), "worktree": str(wt_clean2), "head": head_clean2, "branch": "(detached)",
+                })
                 self.assertEqual(code_ok2, 200)
                 self.assertTrue(res_ok2["ok"])
                 self.assertEqual(res_ok2["status"], "removed")
                 self.assertFalse(wt_clean2.exists())
+                self.assertEqual(
+                    subprocess.check_output(
+                        ["git", "-C", str(repo), "rev-parse", f"refs/tags/idd/archive/{head_clean2}"], text=True,
+                    ).strip(), head_clean2,
+                )
+
+                # 10. Claude worktree on the verified main history is removed with its branch preserved.
+                _, removed_claude = _post_cleanup({"repo_path": str(repo), "worktree": str(claude)})
+                self.assertEqual(removed_claude["status"], "removed")
+                self.assertFalse(claude.exists())
+                self.assertTrue(subprocess.check_output(["git", "-C", str(repo), "branch", "--list", "claude/great-morse"], text=True).strip())
                 after_calls = json.loads(gh_state_file.read_text(encoding="utf-8"))["calls"]
-                pr_list_calls = [c for c in after_calls if c[:2] == ["pr", "list"]]
-                # First cleanup (wt_dirty) populated the 60s TTL bulk cache, so wt_ahead, wt_clean1, wt_clean2 reused it
-                self.assertEqual(len(pr_list_calls), 1, f"Expected 1 cached pr list call, got {pr_list_calls}")
+                merged_lists = [c for c in after_calls if c[:2] == ["pr", "list"] and "merged" in c]
+                self.assertEqual(len(merged_lists), 2, merged_lists)
+                self.assertNotIn("--head", merged_lists[0])
+                self.assertIn("feat/12-ahead-one", merged_lists[1])
             finally:
                 proc.terminate()
                 try:
@@ -3164,6 +3205,7 @@ class TestMonitorAndBoard(unittest.TestCase):
             "shortWorktreePath",
             "shortDirSlug",
             "collectRetainedWorktrees",
+            "isCleanupEligible",
             "getStageQuickCli",
             "buildHandoffPrompt",
             "resolveRepoMeta",
@@ -3248,7 +3290,8 @@ class TestMonitorAndBoard(unittest.TestCase):
                             branch: 'fix/1-one',
                             issue_number: 1,
                             last_active_ago: '1 天前',
-                            last_commit_sha: 'aaa1111'
+                            last_commit_sha: 'aaa1111',
+                            cleanup: { status: 'eligible' }
                           },
                           {
                             worktree: '/repos/demo-worktrees/2-two',
@@ -3256,7 +3299,14 @@ class TestMonitorAndBoard(unittest.TestCase):
                             branch: 'feat/2-two',
                             issue_number: 2,
                             last_active_ago: '2 天前',
-                            last_commit_sha: 'bbb2222'
+                            last_commit_sha: 'bbb2222',
+                            cleanup: { status: 'eligible' }
+                          },
+                          {
+                            worktree: '/repos/demo/.claude/worktrees/three',
+                            name: 'three',
+                            branch: 'claude/three',
+                            cleanup: { status: 'skipped_unmerged', message: '未找到合入记录' }
                           }
                         ]
                       }
@@ -3272,11 +3322,15 @@ class TestMonitorAndBoard(unittest.TestCase):
                 const assert = require('assert');
 
                 const retained0 = collectRetainedWorktrees(state.snapshot, false);
-                assert.strictEqual(retained0.length, 2);
+                assert.strictEqual(retained0.length, 3);
 
                 const html0 = renderReposView([], state.snapshot);
                 assert(html0.includes('data-cleanup-open-batch="__all__"'));
-                assert(html0.includes('一键清理'));
+                assert(html0.includes('一键清理 (2)'));
+                assert(html0.includes('未找到合入记录'));
+                assert(!html0.includes('data-cleanup-one="' + retained0[2]._key + '"'));
+                openCleanupConfirm('single', retained0[2]._key);
+                assert(!overlayEl.classes.has('open'));
                 assert(html0.includes('data-cleanup-one="' + retained0[0]._key + '"'));
 
                 // Batch modal opens with both items & safety note
@@ -3310,7 +3364,7 @@ class TestMonitorAndBoard(unittest.TestCase):
                 state.cleanupRun.active = false;
                 state.cleanupRemovedKeys[retained0[0]._key] = true;
                 const retained1 = collectRetainedWorktrees(state.snapshot, false);
-                assert.strictEqual(retained1.length, 1);
+                assert.strictEqual(retained1.length, 2);
                 assert.strictEqual(retained1[0].issue_number, 2);
 
                 console.log('JS_CLEANUP_UI_MODAL_OK');
@@ -3365,6 +3419,7 @@ class TestMonitorAndBoard(unittest.TestCase):
             "shortWorktreePath",
             "shortDirSlug",
             "collectRetainedWorktrees",
+            "isCleanupEligible",
             "getStageQuickCli",
             "buildHandoffPrompt",
             "resolveRepoMeta",
@@ -3435,7 +3490,8 @@ class TestMonitorAndBoard(unittest.TestCase):
                             branch: 'fix/1-one',
                             issue_number: 1,
                             last_active_ago: '1 天前',
-                            last_commit_sha: 'aaa1111'
+                            last_commit_sha: 'aaa1111',
+                            cleanup: { status: 'eligible' }
                           }
                         ]
                       }
@@ -3462,14 +3518,16 @@ class TestMonitorAndBoard(unittest.TestCase):
                 assert.strictEqual(state.initialLoadSettled, true);
                 assert.strictEqual(container.dataset.viewKey, 'repos');
                 assert(!container.innerHTML.includes('skel-block'));
-                assert(container.innerHTML.includes('已合入但仍保留的本地工作树'));
+                assert(container.innerHTML.includes('保留的本地工作树'));
+                assert(container.innerHTML.includes('1 个可清理'));
 
                 // 3. Subsequent incremental refresh (forge_syncing=true again) does NOT revert to skeleton
                 state.snapshot.forge_syncing = true;
                 renderMain();
                 assert.strictEqual(container.dataset.viewKey, 'repos');
                 assert(!container.innerHTML.includes('skel-block'));
-                assert(container.innerHTML.includes('已合入但仍保留的本地工作树'));
+                assert(container.innerHTML.includes('保留的本地工作树'));
+                assert(container.innerHTML.includes('1 个可清理'));
 
                 // 4. Even when retained list becomes empty and forge_syncing=true, show empty-filtered (no skeleton)
                 state.snapshot.repos[0].retained_idle_worktrees = [];
@@ -3525,6 +3583,7 @@ class TestMonitorAndBoard(unittest.TestCase):
             "matchesFilters",
             "getProgressNumbers",
             "collectRetainedWorktrees",
+            "isCleanupEligible",
             "cardBucket",
             "skelBar",
             "renderMainSkeleton",

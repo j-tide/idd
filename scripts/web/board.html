@@ -3838,6 +3838,10 @@
           "受阻": "Blocked",
           "待合入": "Ready to Land",
           "已合入": "Merged",
+          "可清理": "Cleanable",
+          "核验中": "Checking",
+          "未确认合入": "Merge unverified",
+          "暂不可清理": "Cleanup blocked",
           "CI 运行中": "CI Running"
         };
         let label = canonical;
@@ -3849,7 +3853,7 @@
         if (canonical === "修 CI" || canonical === "受阻") return { key: canonical, label, tone: "tone-danger", dot: "fail" };
         if (canonical === "待合入" || canonical === "已完成" || canonical.startsWith("待提")) return { key: canonical, label, tone: "tone-success", dot: "active" };
         if (canonical === "CI 运行中") return { key: canonical, label, tone: "tone-warning", dot: "warm" };
-        if (canonical === "已合入" || canonical.startsWith("草稿")) return { key: canonical, label, tone: "tone-violet", dot: "quiet" };
+        if (canonical === "已合入" || canonical === "可清理" || canonical.startsWith("草稿")) return { key: canonical, label, tone: "tone-violet", dot: "quiet" };
         if (canonical === "待处理") return { key: canonical, label, tone: "tone-muted", dot: "quiet" };
         return { key: canonical, label, tone: "tone-info", dot: "active" };
       }
@@ -3974,6 +3978,10 @@
           for (const w of r.retained_idle_worktrees || []) {
             const itemKey = r.repo_path + "#retained#" + (w.worktree || w.name || w.branch || "");
             if (state.cleanupRemovedKeys && state.cleanupRemovedKeys[itemKey]) continue;
+            const cleanup = w.cleanup || { status: "checking" };
+            const stage = {
+              eligible: "可清理", checking: "核验中", unverified: "未确认合入", skipped_unmerged: "未确认合入"
+            }[cleanup.status] || "暂不可清理";
             const it = {
               _kind: "retained",
               _key: itemKey,
@@ -3985,7 +3993,8 @@
               worktree: w.worktree || "",
               branch: w.branch || "",
               name: w.name || "",
-              stage: "已合入",
+              stage,
+              cleanup,
               last_active_ago: w.last_active_ago || "",
               last_active_ts: w.last_active_ts,
               last_commit_sha: w.last_commit_sha || "",
@@ -4012,10 +4021,15 @@
         return out;
       }
 
+      function isCleanupEligible(item) {
+        return item.cleanup?.status === "eligible";
+      }
+
       function getStageQuickCli(item) {
         if (!item) return null;
         const targetArg = item.issue_number != null ? String(item.issue_number) : (item.issue || item.issue_dir || "");
         if (item._kind === "retained") {
+          if (!isCleanupEligible(item)) return null;
           const base = item.repo_path || item.worktree || "";
           return {
             label: tr("清理已合入目录", "Run Cleanup"),
@@ -4058,6 +4072,9 @@
         if (item && item._kind === "retained") {
           const repoDir = item.repo_path || item.repo_name || ".";
           const wtName = item.title || item.branch || item.worktree || "";
+          if (!isCleanupEligible(item)) {
+            return tr("核对工作树的合入状态", "Verify merge status for worktree") + " " + item.worktree;
+          }
           return isEn()
             ? ("Clean up merged clean worktree (" + wtName + "):\ncd " + repoDir + " && idd cleanup")
             : ("清理已合入且工作区干净的本地工作树（" + wtName + "）：\ncd " + repoDir + " && idd cleanup");
@@ -4524,7 +4541,7 @@
           blockedSteps += Number(counts.blocked || 0);
         }
 
-        const retainedCnt = collectRetainedWorktrees(snap, true).length;
+        const retainedCnt = collectRetainedWorktrees(snap, true).filter(isCleanupEligible).length;
         const isAllActive = !state.worktreeOnly && !state.alertsOnly && !state.readyOnly && !state.todoOnly && !state.cleanupOnly;
         const unavailable = (snap.repos || []).some((repo) => repo.remote_unavailable &&
           (repo.repo_path === state.selectedRepo || !snap.global));
@@ -4802,16 +4819,17 @@
         const skipInfo = (item._kind === "retained" && state.cleanupResults) ? state.cleanupResults[item._key] : null;
         const badgeTone = isCleaning ? "tone-info is-pulse" : (skipInfo ? (skipInfo.isError ? "tone-danger" : "tone-warning") : stInfo.tone);
         const badgeLabel = isCleaning ? tr("清理中…", "Cleaning…") : (skipInfo ? tr("已跳过", "Skipped") : stInfo.label);
-        const skipHtml = skipInfo
-          ? '<div class="cleanup-skip-reason' + (skipInfo.isError ? " is-error" : "") + '">' + icon("alertTriangle", 12) + "<span>" + escapeHtml(skipInfo.message || "") + "</span></div>"
+        const cleanupReason = skipInfo?.message || item.cleanup?.message;
+        const skipHtml = cleanupReason
+          ? '<div class="cleanup-skip-reason' + (skipInfo?.isError ? " is-error" : "") + '">' + icon("alertTriangle", 12) + "<span>" + escapeHtml(cleanupReason) + "</span></div>"
           : "";
-        const cleanOneBtn = item._kind === "retained"
-          ? '<button class="btn btn-xs' + (isCleaning ? " spin" : "") + '" type="button" data-cleanup-one="' + escapeHtml(item._key) + '" data-stop-open="1" ' + (runState.active ? "disabled" : "") + ' title="' + escapeHtml(tr("仅移除此工作树目录，保留分支", "Remove this worktree directory only, keeping branch")) + '">' + icon(isCleaning ? "refresh" : "trash", 11) + "<span>" + (isCleaning ? tr("清理中", "Cleaning") : tr("清理", "Clean")) + "</span></button>"
+        const cleanOneBtn = isCleanupEligible(item)
+          ? '<button class="btn btn-xs' + (isCleaning ? " spin" : "") + '" type="button" data-cleanup-one="' + escapeHtml(item._key) + '" data-stop-open="1" ' + (runState.active ? "disabled" : "") + ' title="' + escapeHtml(tr("移除工作树目录，保留提交历史", "Remove the worktree directory and keep its commit history")) + '">' + icon(isCleaning ? "refresh" : "trash", 11) + "<span>" + (isCleaning ? tr("清理中", "Cleaning") : tr("清理", "Clean")) + "</span></button>"
           : "";
 
         const pulseHtml = renderPulseSummary(item.pulse) || (
           item._kind === "retained"
-            ? (tr("已合入主干 · 工作区干净", "Merged · Clean") + (item.last_active_ago ? " · " + renderActivityTime(item) : ""))
+            ? [escapeHtml(item.cleanup?.ref || ""), item.last_active_ago ? renderActivityTime(item) : ""].filter(Boolean).join(" · ")
             : ""
         );
         const cardChip = options.inRepoGroup ? "" : renderRepoChip(item, { compact: true, hideName: !options.showRepo });
@@ -4854,7 +4872,7 @@
             : '<span style="color:var(--text-faint);">—</span>';
           const runState = state.cleanupRun || {};
           const isCleaningRow = item._kind === "retained" && Boolean(runState.active && runState.activeKey === item._key);
-          const cleanRowBtn = item._kind === "retained"
+          const cleanRowBtn = isCleanupEligible(item)
             ? '<button class="btn btn-xs' + (isCleaningRow ? " spin" : "") + '" type="button" data-cleanup-one="' + escapeHtml(item._key) + '" data-stop-open="1" ' + (runState.active ? "disabled" : "") + ">" + icon(isCleaningRow ? "refresh" : "trash", 11) + "<span>" + (isCleaningRow ? tr("清理中", "Cleaning") : tr("清理", "Clean")) + "</span></button>"
             : "";
           return (
@@ -5064,7 +5082,7 @@
         }
 
         const runState = state.cleanupRun || {};
-        const renderCleanupToolbar = (scopeKey, copyCmd, copyMsg) => {
+        const renderCleanupToolbar = (scopeKey, count, copyCmd, copyMsg) => {
           const scopeActive = Boolean(runState.active && (!runState.scopeKey || runState.scopeKey === scopeKey || scopeKey === "__all__"));
           if (scopeActive) {
             return (
@@ -5076,7 +5094,7 @@
           }
           return (
             '<div class="cleanup-actions">' +
-              '<button class="btn btn-xs btn-primary" type="button" data-cleanup-open-batch="' + escapeHtml(scopeKey) + '" ' + (runState.active ? "disabled" : "") + ">" + icon("sparkle", 11) + "<span>" + tr("一键清理", "Clean All") + "</span></button>" +
+              '<button class="btn btn-xs btn-primary" type="button" data-cleanup-open-batch="' + escapeHtml(scopeKey) + '" ' + (runState.active || !count ? "disabled" : "") + ">" + icon("sparkle", 11) + "<span>" + tr("一键清理", "Clean All") + (count ? " (" + count + ")" : "") + "</span></button>" +
               '<button class="btn btn-xs btn-icon-only" data-copy-val="' + escapeHtml(copyCmd) + '" data-copy-msg="' + escapeHtml(copyMsg) + '" type="button" title="' + escapeHtml(tr("复制命令: ", "Copy CLI: ") + copyCmd) + '">' + icon("copy", 11) + "</button>" +
             "</div>"
           );
@@ -5096,6 +5114,7 @@
           const cleanupCmdBtn = state.cleanupOnly
             ? renderCleanupToolbar(
                 grp.path || "__all__",
+                sortedItems.filter(isCleanupEligible).length,
                 (grp.path ? ("cd " + grp.path + " && ") : "") + "idd cleanup",
                 tr("已复制清理命令 idd cleanup", "Copied idd cleanup")
               )
@@ -5119,22 +5138,23 @@
         }).join("");
 
         const retainedRows = collectRetainedWorktrees(s, false);
+        const eligibleCount = retainedRows.filter(isCleanupEligible).length;
         const showRepoOnRetained = state.selectedRepo === "ALL" && (s.repos || []).length > 1;
         const cleanupDrawer = !state.cleanupOnly && !state.todoOnly && retainedRows.length > 0
           ? '<section class="cleanup-drawer' + (state.cleanupDrawerOpen ? " is-open" : "") + '">' +
               '<button class="cleanup-hdr" type="button" data-toggle-cleanup-drawer="1" aria-expanded="' + (state.cleanupDrawerOpen ? "true" : "false") + '">' +
                 '<span style="display:inline-flex;align-items:center;gap:6px;">' +
                   '<span class="cleanup-chevron">' + icon("chevronRight", 13) + "</span>" +
-                  "<span>" + tr("已合入但仍保留的本地工作树", "Merged & Retained Worktrees") + "</span>" +
+                  "<span>" + tr("保留的本地工作树", "Retained Local Worktrees") + "</span>" +
                   '<span class="badge tone-violet num">' + retainedRows.length + "</span>" +
                 "</span>" +
-                '<span style="font-weight:400;font-size:11px;color:var(--text-faint);">' + tr("工作区干净 · 点击「一键清理」可安全释放空间并保留分支", "Clean · click Clean All to remove directories & keep branches") + "</span>" +
+                '<span class="cleanup-summary" style="font-weight:400;font-size:11px;color:var(--text-faint);">' + tr(eligibleCount + " 个可清理", eligibleCount + " ready to clean") + "</span>" +
               "</button>" +
               (state.cleanupDrawerOpen
                 ? '<div class="cleanup-body">' +
                     '<div class="cleanup-toolbar">' +
-                      '<span class="cleanup-status-note">' + tr("安全门禁：仅移除干净且 HEAD 与已合入 PR/MR 一致的目录，绝不删除分支", "Safety guard: removes clean directories matching merged HEAD only; branches stay intact") + "</span>" +
-                      renderCleanupToolbar("__all__", "idd cleanup", tr("已复制清理命令 idd cleanup", "Copied idd cleanup")) +
+                      '<span class="cleanup-status-note">' + tr("清理前会复核合入记录和本地文件。清理仅移除目录，保留提交历史。", "Cleanup rechecks merge evidence and local files, then removes directories and keeps commit history.") + "</span>" +
+                      renderCleanupToolbar("__all__", eligibleCount, "idd cleanup", tr("已复制清理命令 idd cleanup", "Copied idd cleanup")) +
                     "</div>" +
                     '<div class="repo-grid">' + retainedRows.map((it) => renderCard(it, { showRepo: showRepoOnRetained })).join("") + "</div>" +
                   "</div>"
@@ -5145,7 +5165,7 @@
         const emptyActiveBlock = (!repoSections && cleanupDrawer)
           ? '<div class="empty-state">' +
               '<h3 style="margin:0 0 6px;font-size:14.5px;color:var(--text);">' + tr("当前筛选条件下暂无活跃任务", "No active tasks match the current filter") + "</h3>" +
-              '<p style="margin:0;font-size:12.5px;">' + tr("下方已合入的本地工作树可随时按需清理。", "Merged local worktrees below can be cleaned up when ready.") + "</p>" +
+              '<p style="margin:0;font-size:12.5px;">' + tr("展开下方列表查看保留的工作树和清理状态。", "Expand the list below to see retained worktrees and cleanup status.") + "</p>" +
             "</div>"
           : "";
 
@@ -5401,6 +5421,9 @@
                   const curBadge = curHdr.querySelector(".badge");
                   const nextBadge = nextHdr.querySelector(".badge");
                   if (curBadge && nextBadge && curBadge.textContent !== nextBadge.textContent) curBadge.textContent = nextBadge.textContent;
+                  const curSummary = curHdr.querySelector(".cleanup-summary");
+                  const nextSummary = nextHdr.querySelector(".cleanup-summary");
+                  if (curSummary && nextSummary && curSummary.textContent !== nextSummary.textContent) curSummary.textContent = nextSummary.textContent;
                 }
                 const curBody = curDrawer.querySelector(".cleanup-body");
                 const nextBody = nextChild.querySelector(".cleanup-body");
@@ -5478,7 +5501,7 @@
           return;
         }
 
-        const items = state.cleanupOnly ? collectRetainedWorktrees(snap, false) : collectItems(false);
+        const items = state.cleanupOnly ? collectRetainedWorktrees(snap, false).filter(isCleanupEligible) : collectItems(false);
         const hasFilters = Boolean(state.search.trim() || state.worktreeOnly || state.alertsOnly || state.readyOnly || state.todoOnly || state.cleanupOnly);
         if (items.length === 0 && snap.forge_syncing && !hasFilters && !state.initialLoadSettled) {
           reconcileMainContent(container, renderMainSkeleton(), "loading-sync");
@@ -5510,8 +5533,8 @@
             emptyTitle = tr("暂无待合入的 PR / MR", "No PRs or MRs ready to land");
             emptyDesc = tr("当任务全部完成且 CI 全绿后，卡片会自动归集到这里。", "Items appear here once all TASKs finish and CI turns green.");
           } else if (state.cleanupOnly) {
-            emptyTitle = tr("暂无可清理的已合入目录", "No merged worktrees waiting for cleanup");
-            emptyDesc = tr("已合入且工作区干净的本地目录会自动汇总在这里。", "Clean post-land worktrees will show up here when ready.");
+            emptyTitle = tr("暂无已核验可清理的工作树", "No worktrees verified for cleanup yet");
+            emptyDesc = tr("核验通过的工作树会显示在这里。", "Worktrees will appear here after verification.");
           } else if (state.todoOnly) {
             emptyTitle = tr("暂无待处理的 Issue", "No queued Issues");
             emptyDesc = tr("当前筛选范围内的 Issue 均已进入工作树或合并流程。", "All Issues in scope already have an active worktree or PR/MR.");
@@ -6053,7 +6076,7 @@
 
       function openCleanupConfirm(mode, targetKeyOrRepo) {
         if (state.cleanupRun && state.cleanupRun.active) return;
-        const allRetained = collectRetainedWorktrees(state.snapshot, true);
+        const allRetained = collectRetainedWorktrees(state.snapshot, true).filter(isCleanupEligible);
         let items = [];
         let scopeKey = "__all__";
         if (mode === "single") {
@@ -6063,7 +6086,7 @@
           scopeKey = found._key;
         } else {
           scopeKey = targetKeyOrRepo || "__all__";
-          const scoped = collectRetainedWorktrees(state.snapshot, false);
+          const scoped = collectRetainedWorktrees(state.snapshot, false).filter(isCleanupEligible);
           items = scopeKey === "__all__" ? scoped : scoped.filter((it) => it.repo_path === scopeKey);
           if (!items.length) return;
         }
@@ -6137,7 +6160,7 @@
           '<div class="am-confirm-body">' +
             previewHtml +
             '<div class="am-confirm-note is-info">' +
-              tr("安全保障：复用 `idd cleanup` 门禁，仅执行 `git worktree remove`（绝不删除本地或远端分支）；若检测到未提交改动或合入后新增本地提交将自动跳过并保留卡片。", "Safety guard: runs `git worktree remove` only (never deletes branches). Dirty trees or local commits after merge are automatically skipped.") +
+              tr("移除前会重新检查工作树。分支会保留，游离提交必要时会先创建本地标签。", "Worktrees are checked again before removal. Branches are kept and detached commits get a local tag when needed.") +
             "</div>" +
           "</div>" +
           '<div class="am-confirm-ftr">' +
@@ -6176,7 +6199,9 @@
               },
               body: JSON.stringify({
                 repo_path: item.repo_path,
-                worktree: item.worktree
+                worktree: item.worktree,
+                head: item.cleanup.head,
+                branch: item.cleanup.branch
               })
             });
             let data = null;
@@ -6195,7 +6220,7 @@
               if (state.inspectedKey === item._key) state.inspectedKey = null;
               state.cleanupRun.cleaned += 1;
               if (items.length === 1) {
-                showToast(data.message || tr("已移除工作树目录（保留分支）", "Removed worktree directory (branch preserved)"));
+                showToast(data.message || tr("已移除工作树目录", "Removed the worktree directory"));
               }
             } else {
               const errMsg = (data && (data.error || data.message)) || ("HTTP " + res.status);
@@ -6240,9 +6265,9 @@
           if (wasStopped) {
             showToast(tr("已停止批量清理（已移除 " + cleanedCnt + " 个）", "Cleanup stopped (" + cleanedCnt + " removed)"), "info");
           } else if (skippedCnt > 0) {
-            showToast(tr("已清理 " + cleanedCnt + " 个，跳过 " + skippedCnt + " 个（分支均已保留）", "Cleaned " + cleanedCnt + ", skipped " + skippedCnt + " (branches kept)"), "err");
+            showToast(tr("已清理 " + cleanedCnt + " 个，跳过 " + skippedCnt + " 个", "Cleaned " + cleanedCnt + ", skipped " + skippedCnt), "err");
           } else {
-            showToast(tr("已清理 " + cleanedCnt + " 个已合入工作树（分支均已保留）", "Cleaned " + cleanedCnt + " merged worktree(s) (branches kept)"));
+            showToast(tr("已清理 " + cleanedCnt + " 个工作树，提交历史已保留", "Cleaned " + cleanedCnt + " worktree(s) and kept their commit history"));
           }
         }
         await fetchSnapshot(false);
@@ -6915,8 +6940,8 @@
 
         const retainedCount = (snap.repos || []).reduce((acc, r) => acc + (r.retained_idle_worktrees || []).length, 0);
         const retainedText = retainedCount > 0
-          ? tr("已合入保留目录：" + retainedCount + " 个", retainedCount + " retained merged worktree(s)")
-          : tr("保留目录均已清理", "No retained merged worktrees");
+          ? tr("保留的工作树 " + retainedCount + " 个", retainedCount + " retained worktree(s)")
+          : tr("没有保留的工作树", "No retained worktrees");
         const footerEl = document.getElementById("footer");
         const footerHtml =
           "<span>" + tr("仓库索引：", "Repo index: ") + "<code>" + escapeHtml(snap.repos_config_path || "~/.config/idd/repos.json") + "</code></span>" +
