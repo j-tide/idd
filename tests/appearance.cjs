@@ -4,12 +4,12 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const script = fs.readFileSync(0, "utf8");
 
-function openPage({native = "", browserDark = false, storage = new Map(), key = "idd_board_theme"} = {}) {
+function openPage({native = "", browserDark = false, storage = new Map(), key = "idd_board_theme", legacyPreviewKey} = {}) {
   const media = new EventTarget();
   media.matches = browserDark;
   const document = new EventTarget();
   document.documentElement = {lang: "zh-CN", dataset: {}, style: {}};
-  document.currentScript = {dataset: {preferenceKey: key, systemTheme: native}};
+  document.currentScript = {dataset: {preferenceKey: key, systemTheme: native, legacyPreviewKey}};
   const button = new EventTarget();
   const label = {};
   const shape = {setAttribute(name, value) { this[name] = value; }};
@@ -17,9 +17,11 @@ function openPage({native = "", browserDark = false, storage = new Map(), key = 
   button.setAttribute = (name, value) => { button[name] = value; };
   const connections = [];
   class EventSource {
+    static CLOSED = 2;
     constructor(url) { assert.equal(url, "/api/appearance"); connections.push(this); }
     close() { this.closed = true; }
     send(theme) { this.onmessage({data: theme}); }
+    end() { this.readyState = EventSource.CLOSED; this.onerror(); }
   }
   const context = {
     document, EventSource, window: new EventTarget(),
@@ -65,6 +67,11 @@ function check() {
   page.document.hidden = false;
   page.document.dispatchEvent(new Event("visibilitychange"));
   assert.equal(page.connections.length, 3);
+  const latest = page.connections[2];
+  latest.send("light");
+  latest.end();
+  assert.equal(page.root.dataset.theme, "dark");
+  assert.equal(latest.closed, true);
 
   const remote = openPage();
   assert.equal(remote.root.dataset.theme, "light");
@@ -77,4 +84,26 @@ function check() {
   remote.media.dispatchEvent(new Event("change"));
   assert.equal(remote.root.dataset.theme, "light");
 }
+function checkPreviewMigration() {
+  const key = "idd_preview_appearance";
+  const legacyPreviewKey = "idd_preview_theme";
+  const open = storage => openPage({native: "light", key, legacyPreviewKey, storage});
+  const storage = new Map([[legacyPreviewKey, "dark"]]);
+  const page = open(storage);
+  assert.equal(page.root.dataset.theme, "light");
+  assert.equal(storage.get(key), "system");
+  assert.equal(storage.has(legacyPreviewKey), false);
+  page.click();
+  page.click();
+  assert.equal(open(storage).root.dataset.theme, "dark");
+
+  const light = new Map([[legacyPreviewKey, "light"]]);
+  assert.equal(open(light).label.textContent, "浅色");
+  assert.equal(light.get(key), "light");
+  const fresh = new Map([["idd_board_theme", "dark"]]);
+  assert.equal(open(fresh).label.textContent, "跟随系统");
+  assert.equal(fresh.has(key), false);
+}
+
 check();
+checkPreviewMigration();

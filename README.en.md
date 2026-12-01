@@ -65,7 +65,7 @@ IDD connects three lightweight pieces into a single loop that you drive with nat
     </td>
     <td width="50%" valign="top">
       <h3>Frosted-Glass Radar · Multi-View & 1-Click Handoff</h3>
-      <code>idd board</code> features a collapsible frosted-glass sidebar and unified 2-row topbar: switch between <strong>By Repo (default) / Kanban / Compact List</strong> views, track <strong>3-column segmented Bento KPIs</strong>, and filter via <strong>6 semantic chips</strong> (All Active / In Worktree / Attention / Ready / Queued / Cleanable). Click any card for a slide-over inspector drawer, configure tokens in-browser, toggle EN / 中文 & Dark / Light, and copy handoff prompts, paths, or branches in one click.
+      <code>idd board</code> features a collapsible frosted-glass sidebar and unified 2-row topbar: switch between <strong>By Repo (default) / Kanban / Compact List</strong> views, track <strong>3-column segmented Bento KPIs</strong>, and filter via <strong>6 semantic chips</strong> (All Active / In Worktree / Attention / Ready / Queued / Cleanable). Click any card for a slide-over inspector drawer, configure tokens in-browser, switch between English and Chinese, and copy handoff prompts, paths, or branches in one click. The board and preview workbench follow the system appearance by default. Choose Light or Dark to keep a fixed appearance.
     </td>
   </tr>
   <tr>

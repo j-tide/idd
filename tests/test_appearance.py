@@ -15,6 +15,7 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import board_ui
 import local_http
+import preview_ui
 
 
 class TestAppearance(unittest.TestCase):
@@ -37,19 +38,23 @@ class TestAppearance(unittest.TestCase):
                 read.side_effect = subprocess.TimeoutExpired("defaults", 1)
                 self.assertIsNone(local_http.system_appearance("127.0.0.1"))
 
-    def check_page(self, handler, key):
+    def check_page(self, handler, key, *, preview=False):
         with local_http.LocalHTTPServer(("127.0.0.1", 0), handler) as server:
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             url = f"http://127.0.0.1:{server.server_port}"
             try:
                 for native in ("light", "dark", None):
-                    with self.subTest(key=key, native=native), patch.object(local_http, "system_appearance", return_value=native) as read:
+                    reader = patch.object(local_http, "system_appearance", return_value=native)
+                    with self.subTest(key=key, native=native), reader as read:
                         with urlopen(url, timeout=3) as response:
                             html = response.read().decode()
                         head = html.split("<style>", 1)[0]
                         self.assertIn(f'data-preference-key="{key}" data-system-theme="{native or ""}"', head)
                         self.assertIn("const iddAppearance", head)
+                        if preview:
+                            self.assertIn('data-legacy-preview-key="idd_preview_theme"', head)
+                            self.assertIn("<title>Preview __IDD_SYSTEM_THEME__</title>", head)
                         self.assertNotRegex(head, r'<html[^>]*data-theme="dark"')
                         with urlopen(url + "/api/appearance", timeout=6) as response:
                             if native is None:
@@ -66,8 +71,18 @@ class TestAppearance(unittest.TestCase):
                 thread.join()
 
     def test_board_serves_theme_before_css_and_can_refresh_it(self):
-        handler = partial(board_ui.BoardRequestHandler, cache=None, root=None, global_mode=True, local_only=True, version="test")
+        handler = partial(
+            board_ui.BoardRequestHandler, cache=None, root=None,
+            global_mode=True, local_only=True, version="test",
+        )
         self.check_page(handler, "idd_board_theme")
+
+    def test_preview_serves_theme_without_rewriting_the_user_title(self):
+        registry = preview_ui.PreviewRegistry(
+            [str(SCRIPTS / "web" / "preview.html")], title="Preview __IDD_SYSTEM_THEME__",
+        )
+        handler = partial(preview_ui.PreviewRequestHandler, registry=registry, version="test")
+        self.check_page(handler, "idd_preview_appearance", preview=True)
 
     @unittest.skipUnless(shutil.which("node"), "requires Node to execute the page bootstrap")
     def test_browser_appearance(self):

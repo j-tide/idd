@@ -1,7 +1,7 @@
 // Run in the head so the very first paint uses the user's appearance.
 const iddAppearance = (() => {
   const root = document.documentElement;
-  const {preferenceKey, systemTheme} = document.currentScript.dataset;
+  const {preferenceKey, systemTheme, legacyPreviewKey} = document.currentScript.dataset;
   const browserTheme = matchMedia("(prefers-color-scheme: dark)");
   const modes = {
     system: {next: "light", zh: "跟随系统", en: "Follow system", path: "M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM12 17v4m-4 0h8"},
@@ -12,6 +12,15 @@ const iddAppearance = (() => {
   try {
     const saved = localStorage.getItem(preferenceKey);
     if (Object.hasOwn(modes, saved)) mode = saved;
+    if (saved === null && legacyPreviewKey) {
+      const legacy = localStorage.getItem(legacyPreviewKey);
+      if (legacy !== null) {
+        // Older previews persisted dark on startup, even without a user choice.
+        mode = legacy === "light" ? "light" : "system";
+        localStorage.setItem(preferenceKey, mode);
+        localStorage.removeItem(legacyPreviewKey);
+      }
+    }
   } catch (_) { /* Storage may be disabled. */ }
 
   let nativeTheme = systemTheme;
@@ -44,6 +53,13 @@ const iddAppearance = (() => {
       nativeTheme = event.data;
       apply();
     };
+    source.onerror = () => {
+      if (stream === source && source.readyState === EventSource.CLOSED) {
+        stopNativeStream();
+        nativeTheme = null;
+        apply();
+      }
+    };
   }
 
   apply();
@@ -65,8 +81,8 @@ const iddAppearance = (() => {
       const en = root.lang === "en";
       shape.setAttribute("d", current.path);
       label.textContent = en ? current.en : current.zh;
-      button.title = en ? "Current appearance: " + current.en + ". Switch to " + next.en
-                        : "当前外观为" + current.zh + "，点击切换到" + next.zh;
+      button.title = en ? current.en + " selected. Switch to " + next.en + "."
+                        : "已选" + current.zh + "，点击切换到" + next.zh;
       button.setAttribute("aria-label", button.title);
     }
     button.addEventListener("click", () => {
