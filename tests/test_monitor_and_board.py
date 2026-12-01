@@ -2890,6 +2890,21 @@ class TestMonitorAndBoard(unittest.TestCase):
         assert am_pill_match is not None
         self.assertIn("white-space: nowrap;", am_pill_match.group(1))
 
+    def test_board_card_footer_divider_has_minimum_top_spacing(self) -> None:
+        html_doc = board_ui.BOARD_HTML
+        spacer_match = re.search(r"\.card > :has\(\+ \.card-foot\)\s*\{([^}]*)\}", html_doc)
+        self.assertIsNotNone(spacer_match)
+        assert spacer_match is not None
+        self.assertIn("margin-bottom: 10px;", spacer_match.group(1))
+
+        foot_match = re.search(r"\.card-foot\s*\{([^}]*)\}", html_doc)
+        self.assertIsNotNone(foot_match)
+        assert foot_match is not None
+        foot_css = foot_match.group(1)
+        self.assertIn("margin-top: auto;", foot_css)
+        self.assertIn("padding-top: 10px;", foot_css)
+        self.assertIn("border-top: 1px solid var(--border-subtle);", foot_css)
+
     def test_board_cleanup_endpoint_security_and_safety_guards(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
