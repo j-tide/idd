@@ -1,9 +1,12 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="dark">
+<html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>IDD 实时开发监控看板</title>
+  <script id="idd-appearance" data-preference-key="idd_board_theme" data-system-theme="__IDD_SYSTEM_THEME__">
+    /* IDD shared appearance */
+  </script>
   <style>
     :root,
     html[data-theme="dark"] {
@@ -2973,7 +2976,12 @@
       <div id="repo-pills" class="sb-list"></div>
 
       <div class="sb-footer">
-        <button id="theme-btn" class="sb-item" type="button" title="切换深浅色主题"></button>
+        <button id="theme-btn" class="sb-item" type="button">
+          <span class="sb-item-left">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path></path></svg>
+            <span class="hide-collapsed" data-appearance-label></span>
+          </span>
+        </button>
         <button id="lang-btn" class="btn btn-xs hide-collapsed" type="button" title="Switch language / 切换语言">EN</button>
         <span class="sb-meta hide-collapsed">v__IDD_VERSION__</span>
       </div>
@@ -3104,8 +3112,6 @@
         play: '<polygon points="5 3 19 12 5 21 5 3"/>',
         stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
         refresh: '<polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>',
-        sun: '<circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>',
-        moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>',
         columns: '<rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/><line x1="15" y1="3" x2="15" y2="21"/>',
         folder: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>',
         list: '<line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>',
@@ -3461,8 +3467,7 @@
         }
         const rHdr = document.getElementById("sb-hdr-repos");
         if (rHdr) rHdr.textContent = tr("仓库", "Repositories");
-        const tb = document.getElementById("theme-btn");
-        if (tb) tb.title = tr("切换深浅色主题", "Toggle light/dark theme");
+        renderAppearanceButton();
         const lb = document.getElementById("lang-btn");
         if (lb) {
           lb.textContent = en ? "中文" : "EN";
@@ -3483,22 +3488,6 @@
         }
         const ip = document.getElementById("inspector-panel");
         if (ip) ip.setAttribute("aria-label", tr("任务详情抽屉", "Task details drawer"));
-      }
-
-      function applyTheme(theme, animateSwap) {
-        document.documentElement.setAttribute("data-theme", theme);
-        const btn = document.getElementById("theme-btn");
-        if (btn) {
-          const ic = theme === "dark" ? icon("sun", 14) : icon("moon", 14);
-          const lbl = theme === "dark" ? tr("浅色外观", "Light Mode") : tr("深色外观", "Dark Mode");
-          btn.title = theme === "dark" ? tr("切换到浅色外观", "Switch to light appearance") : tr("切换到深色外观", "Switch to dark appearance");
-          btn.innerHTML = '<span class="sb-item-left">' + ic + '<span class="hide-collapsed">' + lbl + "</span></span>";
-          if (animateSwap && !prefersReducedMotion()) {
-            btn.classList.remove("theme-ic-swap");
-            void btn.offsetWidth;
-            btn.classList.add("theme-ic-swap");
-          }
-        }
       }
 
       function applySidebarState() {
@@ -7728,12 +7717,7 @@
         if (repoActions.open && !repoActions.contains(event.target)) repoActions.open = false;
       });
 
-      document.getElementById("theme-btn").addEventListener("click", () => {
-        const cur = document.documentElement.getAttribute("data-theme") || "dark";
-        const next = cur === "dark" ? "light" : "dark";
-        localStorage.setItem("idd_board_theme", next);
-        applyTheme(next, true);
-      });
+      const renderAppearanceButton = iddAppearance.bind(document.getElementById("theme-btn"));
 
       document.getElementById("lang-btn").addEventListener("click", () => {
         state.lang = isEn() ? "zh" : "en";
@@ -7741,7 +7725,6 @@
         state.lastTopAlertsSig = "";
         state.lastForgeStatusSig = "";
         applyLang();
-        applyTheme(document.documentElement.getAttribute("data-theme") || "dark");
         syncHeaderControls();
         updateConnectionBadge();
         renderForgeStatus(true);
@@ -7821,9 +7804,7 @@
         }
       });
 
-      const savedTheme = localStorage.getItem("idd_board_theme") || "dark";
       applyLang();
-      applyTheme(savedTheme);
       applySidebarState();
       const cachedSnap = loadCachedSnapshot();
       if (cachedSnap) {

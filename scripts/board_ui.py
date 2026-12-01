@@ -432,7 +432,11 @@ class BoardRequestHandler(LocalRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         if parsed.path in ("/", "/index.html"):
             rendered = BOARD_HTML.replace("__IDD_VERSION__", html.escape(self.version))
-            self._send_bytes(HTTPStatus.OK, "text/html; charset=utf-8", rendered.encode("utf-8"))
+            self._send_page(rendered)
+            return
+
+        if parsed.path == "/api/appearance":
+            self._stream_appearance()
             return
 
         if parsed.path == "/api/health":
