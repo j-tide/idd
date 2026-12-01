@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 from typing import Any
 import urllib.error
@@ -314,6 +315,7 @@ class GitHubForge:
             "baseRefName": raw.get("baseRefName", ""),
             "headRefName": raw.get("headRefName", ""),
             "headRefOid": raw.get("headRefOid", ""),
+            "mergeCommitOid": (raw.get("mergeCommit") or {}).get("oid"),
             "isDraft": bool(raw.get("isDraft")),
             "mergeStateStatus": raw.get("mergeStateStatus") or "UNKNOWN",
             "checks_overall": overall,
@@ -407,10 +409,10 @@ class GitHubForge:
         args = ["pr", "list", "--state", state, "--limit", str(limit)]
         if head_branch:
             args.extend(["--head", head_branch])
-        args.extend([
-            "--json",
-            "number,title,body,url,state,baseRefName,headRefName,headRefOid,mergeStateStatus,isDraft,statusCheckRollup",
-        ])
+        fields = "number,title,body,url,state,baseRefName,headRefName,headRefOid,mergeStateStatus,isDraft,statusCheckRollup"
+        if state == "merged":
+            fields += ",mergeCommit"
+        args.extend(["--json", fields])
         raw = self._gh_json(args, check=False)
         if not isinstance(raw, list):
             return None
@@ -1125,3 +1127,42 @@ def get_forge(main_worktree: Path) -> GitHubForge | GitLabForge:
     if forge_type == "gitlab":
         return GitLabForge(main_worktree, spec, host_cfg)
     return GitHubForge(main_worktree, spec, host_cfg)
+
+
+class MergedChangesCache:
+    """Share recent and targeted merge lookups across cleanup previews and actions."""
+
+    def __init__(self, ttl_seconds: float = 60.0) -> None:
+        self.ttl_seconds = ttl_seconds
+        self._lock = threading.Lock()
+        self._entries: dict[tuple[Path, RemoteSpec | None, str | None], tuple[float, list[dict[str, Any]] | None]] = {}
+
+    def invalidate(self) -> None:
+        with self._lock:
+            self._entries = {}
+
+    def _get(self, forge: GitHubForge | GitLabForge, branch: str | None) -> list[dict[str, Any]] | None:
+        key = (forge.cwd, forge.spec, branch)
+        with self._lock:
+            entries = self._entries
+            cached = entries.get(key)
+            if cached is not None and time.monotonic() - cached[0] < self.ttl_seconds:
+                return cached[1]
+        try:
+            changes = forge.list_changes(state="merged", head_branch=branch, limit=10 if branch else 100)
+        except ForgeError:
+            changes = None
+        with self._lock:
+            if self._entries is entries:
+                entries[key] = (time.monotonic(), changes)
+        return changes
+
+    def find(self, forge: GitHubForge | GitLabForge, branch: str | None, head: str) -> list[dict[str, Any]] | None:
+        recent = self._get(forge, None)
+        if branch is None:
+            return recent
+        matched = [change for change in recent or [] if change.get("headRefName") == branch]
+        if any(change.get("headRefOid") == head for change in matched):
+            return matched
+        targeted = self._get(forge, branch)
+        return (targeted or matched) if targeted is not None else None

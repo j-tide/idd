@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from functools import partial
 import html
@@ -24,6 +25,7 @@ if str(SCRIPT_DIR) not in sys.path:
 
 from forge import (  # noqa: E402
     ForgeError,
+    MergedChangesCache,
     evaluate_repo_init_settings,
     get_forge,
     inspect_remote_origin,
@@ -39,11 +41,13 @@ from local_state import (
     set_host,
 )
 from git_worktrees import (
-    default_worktree_root,
+    detect_default_branch,
     has_remote_origin,
+    list_worktrees,
+    managed_worktree_root,
     resolve_main_worktree,
 )
-from worktree_cleanup import CleanupResult, inspect_worktree, remove_merged_worktree
+from worktree_cleanup import CleanupResult, cleanup_worktree
 from board_events import BoardEvents
 import repo_registry
 import monitor  # noqa: E402
@@ -108,73 +112,20 @@ def _repo_matches_host(repo_path: Path, host_key: str) -> bool:
     return spec.host.lower() == target or spec.hostname.lower() == target
 
 
-class _MergedChangesCache:
-    """Short-TTL per-repo cache of merged PR/MR records for batch worktree cleanup."""
-
-    def __init__(self, ttl_seconds: float = 60.0) -> None:
-        self.ttl_seconds = max(0.0, float(ttl_seconds))
-        self._lock = threading.Lock()
-        self._entries: dict[str, tuple[float, list[dict[str, object]]]] = {}
-
-    def get_merged_for_branch(
-        self,
-        repo_path: Path,
-        forge: object,
-        branch: str,
-    ) -> list[dict[str, object]] | None:
-        key = str(repo_path.expanduser().resolve())
-        now = time.monotonic()
-        cached_list: list[dict[str, object]] | None = None
-        if self.ttl_seconds > 0:
-            with self._lock:
-                rec = self._entries.get(key)
-                if rec is not None and (now - rec[0]) < self.ttl_seconds:
-                    cached_list = rec[1]
-
-        if cached_list is None:
-            bulk = forge.list_changes(state="merged", limit=100)  # type: ignore[attr-defined]
-            if isinstance(bulk, list):
-                cached_list = bulk
-                if self.ttl_seconds > 0:
-                    with self._lock:
-                        self._entries[key] = (time.monotonic(), bulk)
-
-        if cached_list is not None:
-            matched = [c for c in cached_list if str(c.get("headRefName") or "") == branch]
-            if matched:
-                return matched
-
-        return forge.list_changes(state="merged", head_branch=branch, limit=10)  # type: ignore[attr-defined]
-
-
 def _cleanup_single_worktree(
-    repo_path: Path,
-    worktree_path: Path,
+    main: Path,
+    target: Path,
     *,
-    merged_cache: _MergedChangesCache | None = None,
+    merged_cache: MergedChangesCache | None = None,
+    expected_head: str | None = None,
+    expected_branch: str | None = None,
 ) -> dict[str, object]:
-    """Safely remove a single clean, merged worktree directory while preserving its branch."""
-    main = resolve_main_worktree(repo_path)
-    if main is None:
-        return {"ok": False, "status": "error", "error": f"无效的 Git 仓库路径：{repo_path}"}
-    target = worktree_path.expanduser().resolve()
-    managed_root = default_worktree_root(main)
-    candidate = inspect_worktree(main, target, managed_root)
-    if isinstance(candidate, CleanupResult):
-        return _cleanup_payload(candidate)
-    try:
-        forge = get_forge(main)
-        merged = (
-            merged_cache.get_merged_for_branch(main, forge, candidate.branch)
-            if merged_cache is not None
-            else forge.list_changes(state="merged", head_branch=candidate.branch, limit=10)
-        )
-    except ForgeError as exc:
-        return _cleanup_payload(CleanupResult("error", target, str(exc), candidate.branch))
-    if not isinstance(merged, list):
-        return _cleanup_payload(CleanupResult("error", target, "远端已合入 PR/MR 查询失败，已跳过清理", candidate.branch))
-    result = remove_merged_worktree(
-        main, target, candidate.branch, managed_root, merged, ref_prefix=f"{forge.mr_label} {forge.mr_prefix}",
+    forge = get_forge(main)
+    cache = merged_cache if merged_cache is not None else MergedChangesCache()
+    result = cleanup_worktree(
+        main, target, managed_worktree_root(main), detect_default_branch(main, has_remote_origin(main)),
+        lambda branch, head: cache.find(forge, branch, head), ref_prefix=f"{forge.mr_label} {forge.mr_prefix}",
+        expected_head=expected_head, expected_branch=expected_branch,
     )
     return _cleanup_payload(result)
 
@@ -186,10 +137,38 @@ def _cleanup_payload(result: CleanupResult) -> dict[str, object]:
         payload["branch"] = result.branch
     if result.status == "removed":
         payload["ref"] = result.ref
-        payload["message"] = f"已移除工作树目录（保留分支 {result.branch}）— {result.ref}"
+        payload["message"] = f"{result.message} · {result.ref}"
     else:
         payload["message" if ok else "error"] = result.message
     return payload
+
+
+def _add_cleanup_previews(repo: dict, cache: MergedChangesCache) -> None:
+    main = Path(repo["repo_path"])
+    retained = repo["retained_idle_worktrees"]
+    try:
+        inventory = list_worktrees(main, timeout=10.0)
+    except ValueError as exc:
+        for row in retained:
+            row["cleanup"] = {"status": "error", "message": str(exc)}
+        return
+
+    forge = get_forge(main) if repo["forge_connected"] else None
+    managed_root = managed_worktree_root(main)
+    for row in retained:
+        result = cleanup_worktree(
+            main, Path(row["worktree"]), managed_root, repo["default_branch"],
+            lambda branch, head: cache.find(forge, branch, head) if forge is not None else None,
+            ref_prefix=f"{repo['mr_label']} {repo['mr_prefix']}", inventory=inventory, dry_run=True,
+        )
+        pending = result.status == "unverified" and repo["forge_syncing"]
+        row["cleanup"] = {
+            "status": "checking" if pending else result.status,
+            "message": "" if pending else result.message,
+            "head": result.head,
+            "branch": result.branch,
+            "ref": result.ref,
+        }
 
 
 class _InflightSlot:
@@ -324,12 +303,20 @@ class _SnapshotCoalescer:
 
 def _board_snapshot(
     root: Path | None, global_mode: bool, local_only: bool, cache: monitor.ForgeSnapshotCache,
+    merged_cache: MergedChangesCache | None = None,
 ) -> dict[str, object]:
     """Group task field notices for the browser while retaining other snapshot warnings."""
     snapshot = monitor.collect_scope_snapshot(
         root=root, global_mode=global_mode, open_only=False, local_only=local_only,
         forge_cache=cache, allow_stale_async=True,
     )
+    retained_repos = [repo for repo in snapshot["repos"] if repo["retained_idle_worktrees"]]
+    cache_for_cleanup = merged_cache if merged_cache is not None else MergedChangesCache()
+    if len(retained_repos) > 1:
+        with ThreadPoolExecutor(max_workers=min(6, len(retained_repos))) as pool:
+            list(pool.map(partial(_add_cleanup_previews, cache=cache_for_cleanup), retained_repos))
+    elif retained_repos:
+        _add_cleanup_previews(retained_repos[0], cache_for_cleanup)
     notices = []
     field_warnings = set()
     for repo in snapshot["repos"]:
@@ -367,7 +354,7 @@ class BoardRequestHandler(LocalRequestHandler):
         global_mode: bool,
         local_only: bool,
         version: str,
-        merged_cache: _MergedChangesCache | None = None,
+        merged_cache: MergedChangesCache | None = None,
         snapshot_cache: _SnapshotCoalescer | None = None,
         events: BoardEvents | None = None,
         **kwargs: object,
@@ -423,6 +410,8 @@ class BoardRequestHandler(LocalRequestHandler):
         monitor.github_cli_auth.invalidate()
         monitor.invalidate_monitor_caches()
         self.cache.invalidate_all()
+        if self.merged_cache is not None:
+            self.merged_cache.invalidate()
         if not self.local_only:
             # Credentials or repo settings have already been saved at this point.
             self.cache.refresh_now(self._target_repos(), timeout=timeout, report_errors=False)
@@ -485,7 +474,9 @@ class BoardRequestHandler(LocalRequestHandler):
             params = urllib.parse.parse_qs(parsed.query)
             force_refresh = params.get("refresh", ["0"])[0] in ("1", "true", "yes")
             raw_repo = params.get("repo_path", [""])[0]
-            produce = partial(_board_snapshot, self.root, self.global_mode, self.local_only, self.cache)
+            produce = partial(
+                _board_snapshot, self.root, self.global_mode, self.local_only, self.cache, self.merged_cache,
+            )
             try:
                 if force_refresh:
                     targets = self._target_repos()
@@ -495,6 +486,8 @@ class BoardRequestHandler(LocalRequestHandler):
                             self._send_json(HTTPStatus.NOT_FOUND, {"error": "仓库不在当前监控范围内"})
                             return
                     monitor.invalidate_monitor_caches()
+                    if self.merged_cache is not None:
+                        self.merged_cache.invalidate()
                     if not self.local_only and self.cache.ttl_seconds > 0:
                         if not self.cache.refresh_now(targets, timeout=45.0):
                             self._send_json(HTTPStatus.GATEWAY_TIMEOUT, {"error": "等待远端同步超时"})
@@ -741,7 +734,9 @@ class BoardRequestHandler(LocalRequestHandler):
             result = _cleanup_single_worktree(
                 req_path,
                 wt_path,
-                merged_cache=getattr(self, "merged_cache", None),
+                merged_cache=self.merged_cache,
+                expected_head=str(payload["head"]) if "head" in payload else None,
+                expected_branch=str(payload["branch"]) if "branch" in payload else None,
             )
             if result.get("ok"):
                 monitor.invalidate_monitor_caches()
@@ -776,9 +771,9 @@ def run_board_server(
     resolved_version = version if version is not None else get_version()
     cache = monitor.ForgeSnapshotCache(ttl_seconds=forge_ttl)
     snapshot_cache = _SnapshotCoalescer(ttl_seconds=1.5)
-    produce = partial(_board_snapshot, root, global_mode, local_only, cache)
+    merged_cache = MergedChangesCache()
+    produce = partial(_board_snapshot, root, global_mode, local_only, cache, merged_cache)
     events = BoardEvents(partial(snapshot_cache.get_bytes, produce))
-    merged_cache = _MergedChangesCache(ttl_seconds=60.0)
     handler_cls = partial(
         BoardRequestHandler,
         cache=cache,

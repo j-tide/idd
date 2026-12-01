@@ -85,7 +85,7 @@ IDD connects three lightweight pieces into a single loop that you drive with nat
     </td>
     <td width="50%" valign="top">
       <h3>1-Click Safe Cleanup · Dual-Forge, Zero Deps</h3>
-      Clean up merged worktrees one card at a time with confirmation streaming right inside the <code>idd board</code> bottom drawer (or via <code>idd cleanup</code>), strictly verifying a clean tree and <code>HEAD == headRefOid</code> while <strong>never deleting branches</strong>. Pure Python 3 stdlib + POSIX <code>sh</code>, native GitHub / GHE / Self-Hosted GitLab support, zero Git hooks, and safe 6-hour background upgrades.
+      Clean up merged worktrees one card at a time with confirmation streaming right inside the <code>idd board</code> bottom drawer (or via <code>idd cleanup</code>), showing cleanup eligibility up front and rechecking files and merge evidence before removing directories and <strong>keeping commit history</strong>. Pure Python 3 stdlib + POSIX <code>sh</code>, native GitHub / GHE / Self-Hosted GitLab support, zero Git hooks, and safe 6-hour background upgrades.
     </td>
   </tr>
 </table>
@@ -228,7 +228,7 @@ This repository uses the `idd` skill (Issue-Driven Development) for all changes:
 | `idd pr` / `idd mr [target] [--draft] [--auto-merge \| --no-auto-merge]` | Generate structured change list & verification table (`Closes #id`) to create or update a PR / MR; reads live global `auto_merge` |
 | `idd ci [issue# \| pr# \| !mr#] [--watch] [--logs] [--json]` | Check PR / MR CI status and fetch failing job logs |
 | `idd land [issue# \| slug] [--wait-ci] [--rm-worktree] [--no-check-acceptance]` | Rebase, write zero-Markdown plain-text Squash body, clean `TASK/<issue>/`, Squash-merge onto `main`, and auto-check Issue acceptance boxes (keeps branches & worktrees by default) |
-| `idd cleanup [--dry-run]` | Safely remove merged worktree directories when clean and `HEAD == headRefOid` (**never deletes branches**) |
+| `idd cleanup [--dry-run]` | Preview or remove clean worktrees with verified merge evidence and keep their commit history |
 | `idd repo-init [--apply]` | Check or apply linear Squash merge rules with branch retention on GitHub / GitLab |
 | `idd config [show \| auto-merge on\|off\|status] [--json]` | View or toggle the global PR/MR auto-merge switch (off by default) |
 | `idd auth login / status / logout` | Manage credentials for self-hosted GitLab or GitHub Enterprise hosts |

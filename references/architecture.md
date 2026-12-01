@@ -50,7 +50,7 @@ flowchart LR
 | --- | --- | --- |
 | 命令参数、工作树创建、同步、CI、合入、安装生命周期 | `scripts/idd_cli.py`、`install.sh` | `scripts/idd` 是安装后软链的目标。`pr` 和 `land` 共用合入流程，仓库锁覆盖会竞争的操作。 |
 | 任务和命名 | `task_status.py`、`naming.py` | 任务状态来自头部。旧 `Goal`、`--goal`、数字目录和游离 HEAD 有真实调用或回归用例。八种类型同时用于 CLI 参数、Issue 标题、分支校验和清理资格。 |
-| Git 事实与清理 | `git_worktrees.py`、`worktree_cleanup.py`、`repository_lock.py` | 清单保留 Git 的顺序，第一项是主工作树。清理使用当前分支、干净工作区和远端已合入记录的 `headRefOid`。`command_runner.py` 负责需要向用户报告失败的外部命令。 |
+| Git 事实与清理 | `git_worktrees.py`、`worktree_cleanup.py`、`repository_lock.py` | 清单保留 Git 的顺序，第一项是主工作树。看板预检和 CLI 共用清理规则，核对工作区、合入提交与主干历史。`command_runner.py` 负责需要向用户报告失败的外部命令。 |
 | 平台读写和交付正文 | `forge.py`、`delivery_summary.py` | Forge 归一 Issue、PR/MR、CI 字段及错误。汇总器读取 TASK 与提交记录，为同一批验证记录生成 Markdown 和纯文本。 |
 | 状态读取与展示 | `monitor.py`、`repo_registry.py`、`local_state.py` | CLI、看板和终端从公开接口读取快照、登记信息和全局设置。显示一次状态可以登记已经识别的仓库。 |
 | 页面与本地 HTTP | `scripts/web/`、`board_ui.py`、`preview_ui.py`、`local_http.py` | 页面按 UTF-8 随安装交付。加载时内联共享的 CSS 动效属性，无前端构建步骤或额外的浏览器请求。两个服务共用响应头、JSON 写出和客户端断连处理。看板通过 `board_events` 按订阅启动共享采集，有变化才推送最新快照。看板拥有写接口的请求校验，预览拥有文件访问范围与 MIME 判定。 |
@@ -94,7 +94,6 @@ CLI 使用显式退出码报告预期错误。合入流程区分未完成任务�
 
 | 待确认 | 当前边界 | 作决定所需的信息 |
 | --- | --- | --- |
-| 看板是否采纳 `IDD_WORKTREE_ROOT` 扩大清理范围 | CLI 遵循显式目录覆盖，看板沿用默认同级目录和规范分支范围。 | 是否允许本机配置扩展浏览器可清理目录。 |
 | 快照是否公开机器可读的阶段标识 | 现有终端、页面和 JSON 客户端使用各阶段的显示文本。 | 外部快照消费者清单和字段演进约定。 |
 | 是否要求原生无 `fcntl` 平台具备跨进程互斥 | 当前安装和 CI 覆盖 POSIX，Python 保留既有的平台回退。 | 受支持平台矩阵和对应的原生并发验收环境。 |
 

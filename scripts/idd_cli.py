@@ -35,14 +35,14 @@ from local_state import (
 from command_runner import IddError, run_cmd
 from delivery_summary import build_issue_summaries
 from git_worktrees import (
-    default_worktree_root,
     detect_default_branch,
     list_worktrees,
+    managed_worktree_root,
     ref_exists,
     resolve_main_worktree,
 )
 from repository_lock import MAIN_GIT_LOCK, repo_file_lock
-from worktree_cleanup import cleanup_scope_error, remove_merged_worktree
+from worktree_cleanup import cleanup_worktree
 from naming import (
     ALLOWED_TYPES,
     MAX_ISSUE_SCOPE_LEN,
@@ -55,6 +55,7 @@ from naming import (
 )
 from forge import (  # noqa: E402
     ForgeError,
+    MergedChangesCache,
     evaluate_repo_init_settings,
     get_forge,
     normalize_host_input,
@@ -130,18 +131,12 @@ def get_repo_info(cwd: Path, *, register: bool = True) -> RepoInfo:
     has_origin = "origin" in remotes
 
     default_branch = detect_default_branch(main_worktree, has_origin)
-    env_root = os.environ.get("IDD_WORKTREE_ROOT", "").strip()
-    if env_root:
-        worktree_root = Path(env_root).expanduser().resolve()
-    else:
-        worktree_root = default_worktree_root(main_worktree)
-
     return RepoInfo(
         main_worktree=main_worktree,
         current_worktree=current_worktree,
         current_branch=current_branch,
         default_branch=default_branch,
-        worktree_root=worktree_root,
+        worktree_root=managed_worktree_root(main_worktree),
         has_origin=has_origin,
     )
 
@@ -916,7 +911,7 @@ def _render_repo_status_body(snap: dict[str, Any], *, width: int, use_color: boo
             lines.append("")
         lines.append(
             f"  {_ansi('36', 'ℹ', use_color)}  "
-            f"{_ansi('2', f'已合入保留的干净工作树：{len(retained)} 个（按需运行 idd cleanup 清理）', use_color)}"
+            f"{_ansi('2', f'保留的本地工作树 {len(retained)} 个（idd cleanup --dry-run 可核验清理资格）', use_color)}"
         )
 
     if not lines:
@@ -2634,41 +2629,30 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
     repo = get_repo_info(Path.cwd())
     forge = get_forge(repo.main_worktree)
     worktrees = list_worktrees(repo.main_worktree)
-    removed: list[str] = []
-    skipped_dirty: list[str] = []
-    skipped_unmerged: list[str] = []
+    lines: list[str] = []
+    skipped: list[str] = []
+    cache = MergedChangesCache()
 
     for wt in worktrees:
         path = Path(wt["path"]).resolve()
-        branch = wt.get("branch", "")
-        if cleanup_scope_error(repo.main_worktree, path, branch, repo.worktree_root):
-            continue
-        merged = forge.list_changes(state="merged", head_branch=branch, limit=10)
-        if not isinstance(merged, list) or not merged:
-            continue
-        result = remove_merged_worktree(
-            repo.main_worktree, path, branch, repo.worktree_root, merged,
-            ref_prefix=f"{forge.mr_label} {forge.mr_prefix}", dry_run=args.dry_run,
+        result = cleanup_worktree(
+            repo.main_worktree, path, repo.worktree_root, repo.default_branch,
+            lambda branch, head: cache.find(forge, branch, head),
+            ref_prefix=f"{forge.mr_label} {forge.mr_prefix}", dry_run=args.dry_run, inventory=worktrees,
         )
-        if result.status in ("removed", "dry_run"):
-            action = "[dry-run] 将仅移除" if args.dry_run else "已移除"
-            removed.append(f"{action}工作树目录 {path}（保留分支 {branch}）— {result.ref}")
-        elif result.status == "skipped_dirty":
-            skipped_dirty.append(f"{path} ({branch})")
-        elif result.status == "skipped_unmerged" and result.head:
-            skipped_unmerged.append(f"{path} ({branch} @ {result.head[:7]})")
+        if result.status == "removed":
+            lines.append(f"{result.message} · {path} · {result.ref}")
+        elif result.status == "eligible":
+            lines.append(f"[dry-run] 将仅移除工作树目录 {path} · {result.ref}")
+        elif result.status in ("skipped_dirty", "skipped_locked", "skipped_busy", "skipped_unmerged", "unverified"):
+            skipped.append(f"- {path} ({result.branch}) · {result.message}")
         elif result.status == "error":
             raise IddError(result.message)
 
-    lines = list(removed)
-    if skipped_dirty:
-        lines.append("以下工作树存在未提交改动，已跳过清理：")
-        lines.extend(f"- {item}" for item in skipped_dirty)
-    if skipped_unmerged:
-        lines.append("以下工作树本地最新提交与已合入 PR/MR 的 headRefOid 不一致（可能存在合入后新增本地提交），已跳过清理：")
-        lines.extend(f"- {item}" for item in skipped_unmerged)
     if not lines:
         lines.append("没有发现可安全清理的已合入工作树。")
+    if skipped:
+        lines.extend(skipped)
     print("\n".join(lines))
     return 0
 

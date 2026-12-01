@@ -85,7 +85,7 @@ IDD 用三层轻量组件把整套研发闭环串起来，平时只需要对 Age
     </td>
     <td width="50%" valign="top">
       <h3>看板逐卡安全清理 · 双平台零依赖</h3>
-      已合入的保留工作树支持在 <code>idd board</code> 底部抽屉或「可清理」筛选中<strong>二次确认逐卡流式清理</strong>（也可终端执行 <code>idd cleanup</code>），严格核验工作区干净且 <code>HEAD == headRefOid</code> 后才删目录，<strong>绝不删除分支</strong>；纯 Python 3 标准库 + POSIX <code>sh</code>，原生支持 GitHub / GHE / 自建 GitLab，零 Git Hook 侵入，每 6 小时安全快进更新。
+      已合入的保留工作树支持在 <code>idd board</code> 底部抽屉或「可清理」筛选中<strong>二次确认逐卡流式清理</strong>（也可终端执行 <code>idd cleanup</code>），提前展示清理资格，复核文件和合入证据后移除目录并<strong>保留提交历史</strong>；纯 Python 3 标准库 + POSIX <code>sh</code>，原生支持 GitHub / GHE / 自建 GitLab，零 Git Hook 侵入，每 6 小时安全快进更新。
     </td>
   </tr>
 </table>
@@ -228,7 +228,7 @@ idd board
 | `idd pr` / `idd mr [target] [--draft] [--auto-merge \| --no-auto-merge]` | 生成结构化变更列表与验证表格（附 `Closes #id`）创建或更新 PR / MR；实时读取全局 `auto_merge` 开关 |
 | `idd ci [issue# \| pr# \| !mr#] [--watch] [--logs] [--json]` | 检查 PR / MR 的 CI 状态并拉取失败 Job/Run 日志 |
 | `idd land [issue# \| slug] [--wait-ci] [--rm-worktree] [--no-check-acceptance]` | Rebase、写入零 Markdown 纯文本 Squash 正文、清理 `TASK/<issue>/`、直线合入并自动勾选 Issue 验收框（默认保留分支与工作树） |
-| `idd cleanup [--dry-run]` | 按需清理工作区干净且 `HEAD == headRefOid` 的已合入工作树目录（**绝不删分支**） |
+| `idd cleanup [--dry-run]` | 预检或移除干净且已验证合入的工作树目录，保留提交历史 |
 | `idd repo-init [--apply]` | 检查或配置 GitHub / GitLab 为线性 Squash 合入策略且保留分支 |
 | `idd config [show \| auto-merge on\|off\|status] [--json]` | 查看或切换全局 PR/MR 自动准入及自动合入开关（默认关闭） |
 | `idd auth login / status / logout` | 管理自建 GitLab / GitHub 企业版主机凭据 |
