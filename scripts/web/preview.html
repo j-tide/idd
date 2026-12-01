@@ -1,9 +1,12 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="dark">
+<html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>__PREVIEW_TITLE__</title>
+  <script id="idd-appearance" data-preference-key="idd_preview_appearance" data-system-theme="__IDD_SYSTEM_THEME__" data-legacy-preview-key="idd_preview_theme">
+    /* IDD shared appearance */
+  </script>
   <style>
     :root,
     html[data-theme="dark"] {
@@ -404,6 +407,7 @@
       box-shadow: 0 0 0 1px var(--border);
     }
     iframe.canvas {
+      color-scheme: light dark;
       border: 0;
       width: 100%;
       height: 100%;
@@ -581,7 +585,10 @@
       </div>
       <button class="btn" id="reloadBtn" title="强制刷新当前画布">刷新</button>
       <button class="btn" id="openRawBtn" title="在新标签页打开原始 HTML">独立打开</button>
-      <button class="btn" id="themeBtn" title="切换深浅色外观"></button>
+      <button class="btn" id="themeBtn" type="button">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path></path></svg>
+        <span data-appearance-label></span>
+      </button>
       <button class="btn" id="langBtn" title="Switch language / 切换语言">EN</button>
     </div>
   </header>
@@ -592,15 +599,12 @@
   <script>
     (() => {
       const DEFAULT_COMPARE = __DEFAULT_COMPARE__;
-      const THEME_KEY = "idd_preview_theme";
       const LANG_KEY = "idd_preview_lang";
       const urlParams = new URLSearchParams(window.location.search);
       const qLang = urlParams.get("lang");
       const initLang = qLang === "en" ? "en" : (qLang === "zh" ? "zh" : ((localStorage.getItem(LANG_KEY) || localStorage.getItem("idd_board_lang")) === "en" ? "en" : "zh"));
 
       const ICONS = {
-        sun: '<circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>',
-        moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>',
         refresh: '<polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>',
         externalLink: '<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>'
       };
@@ -714,19 +718,6 @@
         }, 2200);
       }
 
-      function applyTheme(theme, animateSwap) {
-        const next = theme === "light" ? "light" : "dark";
-        document.documentElement.setAttribute("data-theme", next);
-        el.themeBtn.innerHTML = icon(next === "dark" ? "sun" : "moon", 13) + "<span>" + (next === "dark" ? tr("浅色", "Light") : tr("深色", "Dark")) + "</span>";
-        el.themeBtn.title = next === "dark" ? tr("切换到浅色外观", "Switch to light appearance") : tr("切换到深色外观", "Switch to dark appearance");
-        if (animateSwap && !prefersReducedMotion()) {
-          el.themeBtn.classList.remove("theme-ic-swap");
-          void el.themeBtn.offsetWidth;
-          el.themeBtn.classList.add("theme-ic-swap");
-        }
-        try { localStorage.setItem(THEME_KEY, next); } catch (_) {}
-      }
-
       function applyLang() {
         const en = state.lang === "en";
         document.documentElement.setAttribute("lang", en ? "en" : "zh-CN");
@@ -745,7 +736,7 @@
           const vp = btn.getAttribute("data-vp") || "";
           if (vpLabels[vp]) btn.textContent = vpLabels[vp];
         });
-        applyTheme(document.documentElement.getAttribute("data-theme") || "dark", false);
+        renderAppearanceButton();
         setStatusMode(state.statusMode, { silentTimer: true });
       }
 
@@ -1283,18 +1274,8 @@
       }
 
       // Wire controls
-      try {
-        const savedTheme = localStorage.getItem(THEME_KEY) || localStorage.getItem("idd_board_theme") || "dark";
-        applyTheme(savedTheme, false);
-      } catch (_) {
-        applyTheme("dark", false);
-      }
+      const renderAppearanceButton = iddAppearance.bind(el.themeBtn);
       applyLang();
-
-      el.themeBtn.addEventListener("click", () => {
-        const cur = document.documentElement.getAttribute("data-theme");
-        applyTheme(cur === "dark" ? "light" : "dark", true);
-      });
 
       el.langBtn.addEventListener("click", () => {
         state.lang = state.lang === "en" ? "zh" : "en";

@@ -5,17 +5,43 @@ from __future__ import annotations
 import errno
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from ipaddress import ip_address
 import json
+import os
 from pathlib import Path
+import select
+import subprocess
 import sys
 
 
 def load_page_template(filename: str) -> str:
-    """Inline the shared CSS declarations so each HTTP response remains self-contained."""
+    """Inline the shared UI resources before serving either standalone page."""
     web = Path(__file__).with_name("web")
     template = (web / filename).read_text(encoding="utf-8")
     motion = (web / "motion-properties.css.inc").read_text(encoding="utf-8")
-    return template.replace("/* IDD shared motion properties */\n", motion)
+    appearance = (web / "appearance.js.inc").read_text(encoding="utf-8")
+    return template.replace("/* IDD shared motion properties */\n", motion).replace(
+        "/* IDD shared appearance */", appearance
+    )
+
+
+def system_appearance(client_ip: str) -> str | None:
+    """Read the Mac's effective global preference only for its local browser."""
+    if sys.platform != "darwin" or not ip_address(client_ip).is_loopback:
+        return None
+    try:
+        result = subprocess.run(
+            ["/usr/bin/defaults", "read", "-g", "AppleInterfaceStyle"],
+            capture_output=True, timeout=1, env={**os.environ, "LC_ALL": "C"},
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode == 0:
+        return {b"Dark": "dark", b"Light": "light"}.get(result.stdout.strip())
+    # macOS removes AppleInterfaceStyle when switching back to Aqua.
+    if result.returncode == 1 and (b"does not exist" in result.stderr or b"Could not find key" in result.stderr):
+        return "light"
+    return None
 
 
 _CLIENT_DISCONNECT_ERRNOS = frozenset(
@@ -56,6 +82,37 @@ class LocalRequestHandler(BaseHTTPRequestHandler):
 
     def log_message(self, format: str, *args: object) -> None:
         return
+
+    def _send_page(self, rendered: str) -> None:
+        theme = system_appearance(self.client_address[0])
+        rendered = rendered.replace(
+            'data-system-theme="__IDD_SYSTEM_THEME__"', f'data-system-theme="{theme or ""}"', 1
+        )
+        self._send_bytes(HTTPStatus.OK, "text/html; charset=utf-8", rendered.encode("utf-8"))
+
+    def _stream_appearance(self) -> None:
+        client_ip = self.client_address[0]
+        theme = system_appearance(client_ip)
+        if theme is None:
+            self.send_response(HTTPStatus.NO_CONTENT)
+            self.end_headers()
+            return
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.close_connection = True
+        last_theme = None
+        while True:
+            if theme != last_theme:
+                self.wfile.write(f"data: {theme or ''}\n\n".encode("ascii"))
+                self.wfile.flush()
+                last_theme = theme
+            # Wake immediately when the tab closes or switches to a manual theme.
+            readable, _, _ = select.select([self.connection], [], [], 3)
+            if readable:
+                return
+            theme = system_appearance(client_ip)
 
     def _send_bytes(self, status: HTTPStatus, content_type: str, payload: bytes) -> None:
         try:

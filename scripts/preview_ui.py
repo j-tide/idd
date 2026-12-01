@@ -317,7 +317,11 @@ class PreviewRequestHandler(LocalRequestHandler):
                 .replace("__PREVIEW_TITLE__", html.escape(self.registry.title))
                 .replace("__DEFAULT_COMPARE__", "true" if self.registry.compare_default else "false")
             )
-            self._send_bytes(HTTPStatus.OK, "text/html; charset=utf-8", rendered.encode("utf-8"))
+            self._send_page(rendered)
+            return
+
+        if path == "/api/appearance":
+            self._stream_appearance()
             return
 
         if path == "/api/health":
