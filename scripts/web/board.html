@@ -6956,12 +6956,38 @@
         return true;
       }
 
+      function retainPendingRemoteRows(nextSnap, previous) {
+        if (!previous || !nextSnap.forge_syncing || nextSnap.local_only) return nextSnap;
+        const previousRepos = new Map(previous.repos.map(repo => [repo.repo_path, repo]));
+        let retained = false;
+        const repos = nextSnap.repos.map(repo => {
+          if (!repo.forge_syncing || repo.forge_fetched_at) return repo;
+          const old = previousRepos.get(repo.repo_path);
+          if (!old) return repo;
+          const numbers = new Set(repo.issues.map(issue => issue.issue_number));
+          const branches = new Set([...repo.issues.map(issue => issue.branch),
+            ...repo.local_only_items.map(item => item.branch)]);
+          const changes = new Set(repo.orphan_changes.map(change => change.number));
+          // Keep only remote rows. The new scan owns all local worktree data.
+          const issues = old.issues.filter(issue => !issue.worktree && !numbers.has(issue.issue_number) &&
+            !(issue.change && branches.has(issue.change.headRefName)));
+          const orphans = old.orphan_changes.filter(change =>
+            !changes.has(change.number) && !branches.has(change.headRefName));
+          if (!issues.length && !orphans.length) return repo;
+          retained = true;
+          return { ...repo, issues: [...repo.issues, ...issues], orphan_changes: [...repo.orphan_changes, ...orphans] };
+        });
+        if (!retained) return nextSnap;
+        return {
+          ...nextSnap, repos,
+          issues: repos.flatMap(repo => repo.issues),
+          orphan_changes: repos.flatMap(repo => repo.orphan_changes)
+        };
+      }
+
       function applySnapshot(nextSnap) {
         if (state.hasLiveSnapshot && nextSnap.generated_at < state.snapshot.generated_at) return false;
-        // A restarting server can briefly have only local data. Keep the last
-        // complete view until its first remote scan has settled.
-        if (state.streamStatus !== "live" && state.initialLoadSettled &&
-            nextSnap.repos.some(repo => repo.forge_syncing && !repo.forge_fetched_at)) return false;
+        nextSnap = retainPendingRemoteRows(nextSnap, state.snapshot);
         clearTimeout(state.slowInitTimerId);
         state.slowInitTimerId = null;
         state.snapshot = nextSnap;
@@ -7096,23 +7122,38 @@
           state.manualRefreshing = true;
           syncHeaderControls();
         }
-        try {
-          const url = forceRefresh ? "/api/snapshot?refresh=1" +
-            (repoPath ? "&repo_path=" + encodeURIComponent(repoPath) : "") : "/api/snapshot";
+        async function requestSnapshot(url) {
           const res = await fetch(url, { cache: "no-store" });
-          if (!res.ok) throw new Error("HTTP " + res.status);
-          const snapshot = await res.json();
-          applySnapshot(snapshot);
-          if (forceRefresh) {
-            const failedRepo = snapshot.repos.find((repo) => repo.forge_error && (!repoPath || repo.repo_path === repoPath));
-            const problem = failedRepo && failedRepo.remote_unavailable
-              ? tr("仍无法访问远端仓库", "Remote repository still unavailable")
-              : (failedRepo && failedRepo.forge_error) || (!repoPath && snapshot.warnings[0]);
-            if (problem) showToast(tr("同步提示：", "Sync notice: ") + problem, "err");
-            else showToast(snapshot.local_only ? tr("已刷新本地工作树", "Local worktrees refreshed") : tr("远端同步已完成", "Remote sync complete"));
+          if (!res.ok) {
+            const error = await res.json().catch(() => ({}));
+            throw new Error(error.error || "HTTP " + res.status);
           }
+          return res.json();
+        }
+        let syncingRemote = false;
+        try {
+          const local = await requestSnapshot(forceRefresh ? "/api/snapshot?refresh=local" : "/api/snapshot");
+          applySnapshot(local);
+          if (!forceRefresh) return;
+          if (local.local_only) {
+            showToast(tr("已刷新本地工作树", "Local worktrees refreshed"));
+            return;
+          }
+          syncingRemote = true;
+          const snapshot = await requestSnapshot("/api/snapshot?refresh=1" +
+            (repoPath ? "&repo_path=" + encodeURIComponent(repoPath) : ""));
+          applySnapshot(snapshot);
+          const failedRepo = snapshot.repos.find((repo) => repo.forge_error && (!repoPath || repo.repo_path === repoPath));
+          const problem = failedRepo && failedRepo.remote_unavailable
+            ? tr("仍无法访问远端仓库", "Remote repository still unavailable")
+            : (failedRepo && failedRepo.forge_error) || (!repoPath && snapshot.warnings[0]);
+          if (problem) showToast(tr("同步提示：", "Sync notice: ") + problem, "err");
+          else showToast(tr("远端同步已完成", "Remote sync complete"));
         } catch (err) {
-          showToast(tr("同步失败：", "Sync failed: ") + err.message, "err");
+          const message = syncingRemote
+            ? tr("本地已刷新，远端同步失败：", "Local worktrees refreshed. Remote sync failed: ")
+            : tr("同步失败：", "Sync failed: ");
+          showToast(message + err.message, "err");
         } finally {
           if (forceRefresh) {
             state.manualRefreshing = false;

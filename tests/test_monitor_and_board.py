@@ -329,6 +329,56 @@ class TestMonitorAndBoard(unittest.TestCase):
             self.assertIn("beta-api", md_out)
             self.assertIn("实时脉搏", md_out)
 
+    def test_clean_new_worktree_appears_before_forge_issue_cache_refreshes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo, _, state_file, env = _create_repo_harness(root / "h", "demo-app", root / "config")
+            state = json.loads(state_file.read_text(encoding="utf-8"))
+            issue = state["issues"].pop("43")
+            state_file.write_text(json.dumps(state), encoding="utf-8")
+            worktree_root = repo.with_name(repo.name + "-worktrees")
+
+            def add_worktree(number, slug):
+                worktree = worktree_root / f"{number}-{slug}"
+                subprocess.run(
+                    ["git", "-C", str(repo), "worktree", "add", "-b", f"fix/{number}-{slug}", str(worktree)],
+                    check=True, capture_output=True,
+                )
+                return worktree
+
+            old = add_worktree(40, "retained")
+            with mock.patch.dict(os.environ, env):
+                cache = monitor.ForgeSnapshotCache(ttl_seconds=120)
+                initial = monitor.collect_repo_snapshot(repo, forge_cache=cache)
+                self.assertEqual([w["worktree"] for w in initial["retained_idle_worktrees"]], [str(old.resolve())])
+                current = add_worktree(43, "dark-flicker")
+                merged = add_worktree(41, "post-land")
+                subprocess.run(
+                    ["git", "-C", str(merged), "commit", "--allow-empty", "-m", "chore: 清理已汇总的任务记录 (41-post-land)"],
+                    check=True, capture_output=True,
+                )
+                interim = monitor.collect_repo_snapshot(repo, forge_cache=cache)
+                row = next(r for r in interim["issues"] if r["issue_number"] == 43)
+                self.assertEqual(row["stage"], "🟡 开发中")
+                self.assertEqual(row["worktree"], str(current.resolve()))
+                self.assertEqual(row["pulse"]["dirty_count"], 0)
+                self.assertEqual(row["tasks"], [])
+                self.assertEqual({w["issue_number"] for w in interim["retained_idle_worktrees"]}, {40, 41})
+
+                state["issues"]["43"] = issue
+                state_file.write_text(json.dumps(state), encoding="utf-8")
+                updated = monitor.collect_repo_snapshot(repo, forge_cache=cache, force_refresh=True)
+                joined = [r for r in updated["issues"] if r["issue_number"] == 43]
+                self.assertEqual(len(joined), 1)
+                self.assertEqual(joined[0]["title"], issue["title"])
+                self.assertEqual(joined[0]["worktree"], str(current.resolve()))
+
+                state["issues"].pop("43")
+                state_file.write_text(json.dumps(state), encoding="utf-8")
+                closed = monitor.collect_repo_snapshot(repo, forge_cache=cache, force_refresh=True)
+                self.assertNotIn(43, {r["issue_number"] for r in closed["issues"]})
+                self.assertEqual({w["issue_number"] for w in closed["retained_idle_worktrees"]}, {40, 41, 43})
+
     def test_retained_post_land_worktree_vs_newly_started_worktree_without_tasks(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -3888,6 +3938,58 @@ class TestMonitorAndBoard(unittest.TestCase):
                 time.sleep(0.02)
                 repo_registry.register_repo(repo, min_touch_interval=60.0)
                 self.assertEqual(repos_file.stat().st_mtime_ns, mtime_before)
+
+    def test_board_local_refresh_reads_tasks_without_waiting_on_forge(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo, _, _, env = _create_repo_harness(root / "h", "demo-app", root / "config")
+            active = Path(json.loads(self._run(env, repo, "start", "43", "--json").stdout)["worktree"])
+            retained = repo.with_name(repo.name + "-worktrees") / "41-retained"
+            subprocess.run(
+                ["git", "-C", str(repo), "worktree", "add", "-b", "fix/41-retained", str(retained)],
+                check=True, capture_output=True,
+            )
+            task = active / f"TASK/{active.name}/TASK-01-refresh.md"
+            task.parent.mkdir(parents=True)
+            task_text = "# TASK-01\n\n- Issue: #43\n- Status: {}\n- Depends on: none\n- Test: unittest\n"
+            with mock.patch.dict(os.environ, env):
+                for ttl in (0, 30):
+                    with self.subTest(forge_ttl=ttl):
+                        cache = monitor.ForgeSnapshotCache(ttl_seconds=ttl)
+                        cache.get(repo, has_origin=True)
+                        coalescer = board_ui._SnapshotCoalescer(ttl_seconds=60)
+                        handler = functools.partial(
+                            board_ui.BoardRequestHandler,
+                            cache=cache, root=repo, global_mode=False, local_only=False, version="test",
+                            merged_cache=forge.MergedChangesCache(), snapshot_cache=coalescer,
+                        )
+                        with LocalHTTPServer(("127.0.0.1", 0), handler) as server:
+                            thread = threading.Thread(target=server.serve_forever, daemon=True)
+                            thread.start()
+                            url = f"http://127.0.0.1:{server.server_port}/api/snapshot"
+                            try:
+                                with mock.patch.object(cache, "_query_and_store") as query, \
+                                        mock.patch.object(forge.GitHubForge, "list_changes") as list_changes:
+                                    for status in ("planned", "in_progress"):
+                                        task.write_text(task_text.format(status), encoding="utf-8")
+                                        with urllib.request.urlopen(url + "?refresh=local", timeout=3) as resp:
+                                            snapshot = json.load(resp)
+                                        row = next(r for r in snapshot["issues"] if r["issue_number"] == 43)
+                                        self.assertEqual(row["current_task_status"], status)
+                                        self.assertEqual(row["title"], "demo-app dark flicker")
+                                        self.assertEqual(snapshot["repos"][0]["retained_idle_worktrees"][0]["cleanup"]["status"], "checking")
+                                    query.assert_not_called()
+                                    list_changes.assert_not_called()
+                                if ttl:
+                                    with mock.patch.object(cache, "refresh_now", return_value=False):
+                                        with self.assertRaises(urllib.error.HTTPError) as error:
+                                            urllib.request.urlopen(url + "?refresh=1", timeout=3)
+                                        with error.exception as response:
+                                            self.assertEqual(response.code, HTTPStatus.GATEWAY_TIMEOUT)
+                                            self.assertEqual(json.load(response)["error"], "等待远端同步超时")
+                            finally:
+                                server.shutdown()
+                                thread.join(timeout=3)
 
     def test_board_snapshot_coalescer_merges_concurrent_requests_and_invalidates(self) -> None:
         coalescer = board_ui._SnapshotCoalescer(ttl_seconds=1.0)

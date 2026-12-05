@@ -1141,13 +1141,17 @@ class MergedChangesCache:
         with self._lock:
             self._entries = {}
 
-    def _get(self, forge: GitHubForge | GitLabForge, branch: str | None) -> list[dict[str, Any]] | None:
+    def _get(
+        self, forge: GitHubForge | GitLabForge, branch: str | None, *, cached_only: bool = False,
+    ) -> list[dict[str, Any]] | None:
         key = (forge.cwd, forge.spec, branch)
         with self._lock:
             entries = self._entries
             cached = entries.get(key)
             if cached is not None and time.monotonic() - cached[0] < self.ttl_seconds:
                 return cached[1]
+        if cached_only:
+            return None
         try:
             changes = forge.list_changes(state="merged", head_branch=branch, limit=10 if branch else 100)
         except ForgeError:
@@ -1157,12 +1161,14 @@ class MergedChangesCache:
                 entries[key] = (time.monotonic(), changes)
         return changes
 
-    def find(self, forge: GitHubForge | GitLabForge, branch: str | None, head: str) -> list[dict[str, Any]] | None:
-        recent = self._get(forge, None)
+    def find(
+        self, forge: GitHubForge | GitLabForge, branch: str | None, head: str, *, cached_only: bool = False,
+    ) -> list[dict[str, Any]] | None:
+        recent = self._get(forge, None, cached_only=cached_only)
         if branch is None:
             return recent
         matched = [change for change in recent or [] if change.get("headRefName") == branch]
         if any(change.get("headRefOid") == head for change in matched):
             return matched
-        targeted = self._get(forge, branch)
+        targeted = self._get(forge, branch, cached_only=cached_only)
         return (targeted or matched) if targeted is not None else None
