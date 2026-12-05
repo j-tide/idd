@@ -143,7 +143,7 @@ def _cleanup_payload(result: CleanupResult) -> dict[str, object]:
     return payload
 
 
-def _add_cleanup_previews(repo: dict, cache: MergedChangesCache) -> None:
+def _add_cleanup_previews(repo: dict, cache: MergedChangesCache, *, cached_only: bool = False) -> None:
     main = Path(repo["repo_path"])
     retained = repo["retained_idle_worktrees"]
     try:
@@ -158,10 +158,10 @@ def _add_cleanup_previews(repo: dict, cache: MergedChangesCache) -> None:
     for row in retained:
         result = cleanup_worktree(
             main, Path(row["worktree"]), managed_root, repo["default_branch"],
-            lambda branch, head: cache.find(forge, branch, head) if forge is not None else None,
+            lambda branch, head: cache.find(forge, branch, head, cached_only=cached_only) if forge is not None else None,
             ref_prefix=f"{repo['mr_label']} {repo['mr_prefix']}", inventory=inventory, dry_run=True,
         )
-        pending = result.status == "unverified" and repo["forge_syncing"]
+        pending = result.status == "unverified" and (repo["forge_syncing"] or (cached_only and forge is not None))
         row["cleanup"] = {
             "status": "checking" if pending else result.status,
             "message": "" if pending else result.message,
@@ -304,19 +304,21 @@ class _SnapshotCoalescer:
 def _board_snapshot(
     root: Path | None, global_mode: bool, local_only: bool, cache: monitor.ForgeSnapshotCache,
     merged_cache: MergedChangesCache | None = None,
+    *, cached_forge_only: bool = False,
 ) -> dict[str, object]:
     """Group task field notices for the browser while retaining other snapshot warnings."""
     snapshot = monitor.collect_scope_snapshot(
         root=root, global_mode=global_mode, open_only=False, local_only=local_only,
-        forge_cache=cache, allow_stale_async=True,
+        forge_cache=cache, allow_stale_async=True, cached_forge_only=cached_forge_only,
     )
     retained_repos = [repo for repo in snapshot["repos"] if repo["retained_idle_worktrees"]]
     cache_for_cleanup = merged_cache if merged_cache is not None else MergedChangesCache()
+    preview = partial(_add_cleanup_previews, cache=cache_for_cleanup, cached_only=cached_forge_only)
     if len(retained_repos) > 1:
         with ThreadPoolExecutor(max_workers=min(6, len(retained_repos))) as pool:
-            list(pool.map(partial(_add_cleanup_previews, cache=cache_for_cleanup), retained_repos))
+            list(pool.map(preview, retained_repos))
     elif retained_repos:
-        _add_cleanup_previews(retained_repos[0], cache_for_cleanup)
+        preview(retained_repos[0])
     notices = []
     field_warnings = set()
     for repo in snapshot["repos"]:
@@ -472,13 +474,17 @@ class BoardRequestHandler(LocalRequestHandler):
 
         if parsed.path == "/api/snapshot":
             params = urllib.parse.parse_qs(parsed.query)
-            force_refresh = params.get("refresh", ["0"])[0] in ("1", "true", "yes")
+            refresh = params.get("refresh", ["0"])[0]
+            refresh_local = refresh == "local"
+            refresh_remote = refresh in ("1", "true", "yes")
+            force_refresh = refresh_local or refresh_remote
             raw_repo = params.get("repo_path", [""])[0]
             produce = partial(
                 _board_snapshot, self.root, self.global_mode, self.local_only, self.cache, self.merged_cache,
+                cached_forge_only=refresh_local,
             )
             try:
-                if force_refresh:
+                if refresh_remote:
                     targets = self._target_repos()
                     if raw_repo:
                         targets = [p for p in targets if str(p.resolve()) == raw_repo]
@@ -492,6 +498,8 @@ class BoardRequestHandler(LocalRequestHandler):
                         if not self.cache.refresh_now(targets, timeout=45.0):
                             self._send_json(HTTPStatus.GATEWAY_TIMEOUT, {"error": "等待远端同步超时"})
                             return
+                elif refresh_local:
+                    monitor.invalidate_monitor_caches()
                 if self.snapshot_cache is not None:
                     body = self.snapshot_cache.get_bytes(produce, bypass_cache=force_refresh)
                     if force_refresh and self.events is not None:

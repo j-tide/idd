@@ -46,6 +46,7 @@ from git_worktrees import (
     read_git,
     resolve_main_worktree,
 )
+from naming import ISSUE_BRANCH_RE
 import task_status
 
 
@@ -1091,6 +1092,7 @@ class ForgeSnapshotCache:
         warnings: list[str] = []
         auth_alert: dict[str, Any] | None = None
 
+        issues_checked_at = time.time()
         try:
             issues_res = forge.list_open_issues(limit=100)
             changes_res = forge.list_changes(state="open", limit=100)
@@ -1153,11 +1155,13 @@ class ForgeSnapshotCache:
             "warnings": warnings,
             "auth_alert": auth_alert,
             "fetched_at": time.time(),
+            "issues_checked_at": issues_checked_at,
             "syncing": False,
         }
-        if self.ttl_seconds > 0:
-            with self._lock:
-                if self._epoch == start_epoch:
+        with self._lock:
+            if self._epoch == start_epoch:
+                current = self._entries.get(key)
+                if current is None or current["issues_checked_at"] <= issues_checked_at:
                     self._entries[key] = entry
         return dict(entry)
 
@@ -1196,8 +1200,9 @@ class ForgeSnapshotCache:
         has_origin: bool,
         force_refresh: bool = False,
         allow_stale_async: bool = False,
+        cached_only: bool = False,
     ) -> dict[str, Any]:
-        """Return cached or freshly queried forge snapshot for `main_worktree`."""
+        """Return a forge snapshot. A cached-only read never starts a remote query."""
         if not has_origin:
             return self._build_local_placeholder(main_worktree, has_origin=False, syncing=False)
 
@@ -1206,15 +1211,13 @@ class ForgeSnapshotCache:
         with self._lock:
             cached = self._entries.get(key)
             inflight = key in self._inflight
-            if (
-                cached is not None
-                and not force_refresh
-                and self.ttl_seconds > 0
-                and (now - cached["fetched_at"]) < self.ttl_seconds
-            ):
-                res = dict(cached)
-                res["syncing"] = inflight
-                return res
+            if cached is not None:
+                is_fresh = not force_refresh and self.ttl_seconds > 0 and now - cached["fetched_at"] < self.ttl_seconds
+                if cached_only or is_fresh:
+                    return {**cached, "syncing": inflight}
+
+        if cached_only:
+            return self._build_local_placeholder(main_worktree, has_origin=True, syncing=True)
 
         if allow_stale_async and self.ttl_seconds > 0:
             self._schedule_refresh(main_worktree, key)
@@ -1314,6 +1317,18 @@ def _infer_worktree_issue_num(branch: str, wt_path: Path) -> int | None:
         return int(m.group(1))
     d = re.match(r"^(\d+)(?:-|$)", wt_path.name)
     return int(d.group(1)) if d else None
+
+
+def _worktree_created_after(wt_path: Path, timestamp: float) -> bool:
+    # Git writes commondir when it registers a linked worktree. Unlike HEAD
+    # and the index, normal development does not touch it.
+    git_dir, _ = _resolve_git_dirs_fast(wt_path)
+    if git_dir is None:
+        return False
+    try:
+        return (git_dir / "commondir").stat().st_mtime > timestamp
+    except OSError:
+        return False
 
 
 def _build_status_row(
@@ -1662,6 +1677,7 @@ def collect_repo_snapshot(
     forge_cache: ForgeSnapshotCache | None = None,
     force_refresh: bool = False,
     allow_stale_async: bool = False,
+    cached_forge_only: bool = False,
     register: bool = True,
     _prelisted_worktrees: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
@@ -1726,6 +1742,7 @@ def collect_repo_snapshot(
             has_origin=has_origin,
             force_refresh=force_refresh,
             allow_stale_async=allow_stale_async,
+            cached_only=cached_forge_only,
         )
         warnings.extend(forge_info["warnings"])
 
@@ -1736,6 +1753,7 @@ def collect_repo_snapshot(
     open_issues: list[dict[str, Any]] = forge_info["open_issues"]
     open_changes: list[dict[str, Any]] = forge_info["open_changes"]
     open_issue_numbers = {int(i["number"]) for i in open_issues if i.get("number") is not None}
+    issues_checked_at = float(forge_info.get("issues_checked_at") or forge_info["fetched_at"])
 
     in_progress_by_wt: dict[str, int] = {}
     worktrees_with_tasks: set[str] = set()
@@ -1819,9 +1837,16 @@ def collect_repo_snapshot(
         is_open_issue = inum is not None and inum in open_issue_numbers
         is_dirty = pulse["dirty_count"] > 0
         looks_post_land = pulse.get("last_commit_subject", "").startswith("chore: 清理已汇总的任务记录")
-        is_local_active = (not forge_connected) and (not looks_post_land) and (wt_str not in suppressed_wts)
+        is_active = is_open_issue or is_dirty
+        if not is_active and not looks_post_land and wt_str not in suppressed_wts:
+            # A cached list of open issues predating this checkout can't tell
+            # whether the issue is closed. Surface the local checkout first.
+            is_active = not forge_connected or (
+                issues_checked_at > 0 and ISSUE_BRANCH_RE.fullmatch(branch) is not None
+                and _worktree_created_after(wt_p, issues_checked_at)
+            )
 
-        if is_open_issue or is_dirty or is_local_active:
+        if is_active:
             synthetic_entry = {
                 "issue": wt_p.name,
                 "issue_number": inum,
@@ -2332,6 +2357,7 @@ def collect_global_snapshot(
     forge_cache: ForgeSnapshotCache | None = None,
     force_refresh: bool = False,
     allow_stale_async: bool = False,
+    cached_forge_only: bool = False,
 ) -> dict[str, Any]:
     """Aggregate live status snapshots across all registered repositories on this machine."""
     prelisted_worktrees: dict[str, list[dict[str, str]]] = {}
@@ -2354,6 +2380,7 @@ def collect_global_snapshot(
                 forge_cache=cache,
                 force_refresh=force_refresh,
                 allow_stale_async=allow_stale_async,
+                cached_forge_only=cached_forge_only,
                 register=False,
                 _prelisted_worktrees=prelisted_worktrees.get(str(repo_path.resolve())),
             )
@@ -2421,6 +2448,7 @@ def collect_scope_snapshot(
     forge_cache: ForgeSnapshotCache | None = None,
     force_refresh: bool = False,
     allow_stale_async: bool = False,
+    cached_forge_only: bool = False,
 ) -> dict[str, Any]:
     """Unified snapshot entrypoint for `watch` and `board`: wraps global or single-repo view."""
     if not global_mode and root is not None:
@@ -2431,6 +2459,7 @@ def collect_scope_snapshot(
             forge_cache=forge_cache,
             force_refresh=force_refresh,
             allow_stale_async=allow_stale_async,
+            cached_forge_only=cached_forge_only,
             register=True,
         )
         summary = summarize_repo(snap)
@@ -2465,6 +2494,7 @@ def collect_scope_snapshot(
         forge_cache=forge_cache,
         force_refresh=force_refresh,
         allow_stale_async=allow_stale_async,
+        cached_forge_only=cached_forge_only,
     )
 
 

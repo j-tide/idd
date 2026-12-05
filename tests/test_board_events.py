@@ -46,6 +46,105 @@ def read_event(response, *, include_heartbeat=False, timeout=4):
 
 
 class TestBoardEvents(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "Node is required for board reconciliation checks")
+    def test_reconnect_applies_local_changes_while_remote_rows_are_pending(self):
+        handlers = BOARD_HTML[BOARD_HTML.index("      function retainPendingRemoteRows("):BOARD_HTML.index("      async function fetchSnapshot(")]
+        checks = r"""
+const assert = require("node:assert/strict");
+const state = {
+  selectedRepo: "ALL", cleanupRemovedKeys: {}, didAutoInspect: true, didCheckOnboarding: true,
+  initialLoadSettled: true, hasLiveSnapshot: true, streamStatus: "reconnecting", receivedSnapshots: 1,
+};
+function repo(repo_path, issues = [], orphan_changes = [], pending = false) {
+  return { repo_path, issues, orphan_changes, local_only_items: [],
+    forge_syncing: pending, forge_fetched_at: pending ? 0 : 1 };
+}
+function snapshot(generated_at, ...repos) {
+  return { generated_at, repos, forge_syncing: repos.some(r => r.forge_syncing),
+    issues: repos.flatMap(r => r.issues), orphan_changes: repos.flatMap(r => r.orphan_changes) };
+}
+function issue(issue_number, stage, fields = {}) { return {issue_number, stage, ...fields}; }
+const pendingRepo = "/pending";
+const remote = issue(7, "待认领");
+const remotePR = {number: 30, headRefName: "fix/30-remote"};
+const oldLocal = issue(8, "开发中", {worktree: "/old"});
+const adopted = issue(9, "待认领");
+const adoptedPR = {number: 31, headRefName: "fix/9-adopted"};
+state.snapshot = snapshot(1, repo("/other", [issue(42, "待认领")]),
+  repo(pendingRepo, [remote, oldLocal, adopted], [remotePR, adoptedPR]), repo("/removed", [issue(77, "待认领")]));
+let rendered;
+function renderAll() { rendered = state.snapshot; }
+function updateActivityTimes() {}
+function updateConnectionBadge() {}
+const document = {hidden: false};
+class EventSource {
+  addEventListener(type, fn) { this[type] = fn; }
+}
+connectStream();
+state.stream.onopen();
+const local42 = issue(42, "开发中", {worktree: "/42", current_task_status: "in_progress"});
+const local9 = issue(9, "开发中", {worktree: "/9", branch: "fix/9-adopted"});
+const partial = snapshot(2, repo("/other", [local42]), repo(pendingRepo, [local9], [], true));
+state.stream.snapshot({data: JSON.stringify(partial)});
+assert.equal(state.streamStatus, "live");
+assert.deepEqual(rendered.issues, [local42, local9, remote]);
+assert.deepEqual(rendered.orphan_changes, [remotePR]);
+assert.deepEqual(rendered.repos[1].issues, [local9, remote]);
+assert.deepEqual(partial.issues, [local42, local9]);
+
+const later = {...local42, current_task_status: "done"};
+state.stream.snapshot({data: JSON.stringify(snapshot(3, repo("/other", [later]), repo(pendingRepo, [local9], [], true)))});
+assert.deepEqual(rendered.issues, [later, local9, remote]);
+assert.equal(applySnapshot(partial), false);
+state.stream.snapshot({data: JSON.stringify(snapshot(4, repo("/other", [later]), repo(pendingRepo, [local9])))});
+assert.deepEqual(rendered.issues, [later, local9]);
+assert.deepEqual(rendered.orphan_changes, []);
+"""
+        result = subprocess.run(["node", "-"], input=handlers + checks, capture_output=True, text=True, timeout=8)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "Node is required for board manual refresh checks")
+    def test_manual_sync_applies_local_snapshot_before_reporting_remote_timeout(self):
+        handler = BOARD_HTML[BOARD_HTML.index("      async function fetchSnapshot("):BOARD_HTML.index("      function handleActionClick(")]
+        checks = r"""
+const assert = require("node:assert/strict");
+const state = {snapshot: {stage: "待认领"}};
+const requests = [], toasts = [];
+const current = {stage: "开发中", local_only: false};
+let finishRemote, startRemote;
+const remoteStarted = new Promise(resolve => { startRemote = resolve; });
+const timeout = setTimeout(() => { throw new Error("manual refresh did not complete"); }, 2000);
+function syncHeaderControls() {}
+function tr(zh) { return zh; }
+function showToast(...args) { toasts.push(args); }
+function applySnapshot(snap) { state.snapshot = snap; }
+async function fetch(url) {
+  requests.push(url);
+  if (url === "/api/snapshot?refresh=local") return {ok: true, json: async () => current};
+  return new Promise(resolve => { finishRemote = resolve; startRemote(); });
+}
+(async () => {
+  const refresh = fetchSnapshot(true, "/repo");
+  await remoteStarted;
+  assert.equal(state.snapshot.stage, "开发中");
+  assert.equal(state.manualRefreshing, true);
+  assert.deepEqual(requests, ["/api/snapshot?refresh=local", "/api/snapshot?refresh=1&repo_path=%2Frepo"]);
+  finishRemote({ok: false, status: 504, json: async () => ({error: "等待远端同步超时"})});
+  await refresh;
+  assert.equal(state.snapshot.stage, "开发中");
+  assert.equal(state.manualRefreshing, false);
+  assert.deepEqual(toasts, [["本地已刷新，远端同步失败：等待远端同步超时", "err"]]);
+
+  current.local_only = true;
+  requests.length = 0;
+  await fetchSnapshot(true);
+  assert.deepEqual(requests, ["/api/snapshot?refresh=local"]);
+  assert.deepEqual(toasts.at(-1), ["已刷新本地工作树"]);
+})().catch(err => { console.error(err); process.exitCode = 1; }).finally(() => clearTimeout(timeout));
+"""
+        result = subprocess.run(["node", "-"], input=handler + checks, capture_output=True, text=True, timeout=8)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     @unittest.skipUnless(shutil.which("node"), "Node is required for EventSource lifecycle checks")
     def test_browser_reconnect_does_not_revive_a_closed_or_hidden_subscription(self):
         handlers = BOARD_HTML[BOARD_HTML.index("      function stopStream()"):BOARD_HTML.index("      async function fetchSnapshot(")]
