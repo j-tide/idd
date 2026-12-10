@@ -304,12 +304,13 @@ class _SnapshotCoalescer:
 def _board_snapshot(
     root: Path | None, global_mode: bool, local_only: bool, cache: monitor.ForgeSnapshotCache,
     merged_cache: MergedChangesCache | None = None,
-    *, cached_forge_only: bool = False,
+    *, cached_forge_only: bool = False, on_progress: Callable[[dict], None] | None = None,
 ) -> dict[str, object]:
     """Group task field notices for the browser while retaining other snapshot warnings."""
     snapshot = monitor.collect_scope_snapshot(
         root=root, global_mode=global_mode, open_only=False, local_only=local_only,
         forge_cache=cache, allow_stale_async=True, cached_forge_only=cached_forge_only,
+        on_progress=on_progress,
     )
     retained_repos = [repo for repo in snapshot["repos"] if repo["retained_idle_worktrees"]]
     cache_for_cleanup = merged_cache if merged_cache is not None else MergedChangesCache()
@@ -781,7 +782,10 @@ def run_board_server(
     snapshot_cache = _SnapshotCoalescer(ttl_seconds=1.5)
     merged_cache = MergedChangesCache()
     produce = partial(_board_snapshot, root, global_mode, local_only, cache, merged_cache)
-    events = BoardEvents(partial(snapshot_cache.get_bytes, produce))
+    def collect_initial(on_progress: Callable[[dict], None]) -> bytes:
+        return snapshot_cache.get_bytes(partial(produce, on_progress=on_progress))
+
+    events = BoardEvents(partial(snapshot_cache.get_bytes, produce), collect_initial=collect_initial)
     handler_cls = partial(
         BoardRequestHandler,
         cache=cache,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
+from functools import partial
 import json
 import threading
 from typing import Any
@@ -40,7 +41,11 @@ def _content(value: Any) -> Any:
 class BoardEvents:
     """One on-demand sampler; slow subscribers take the newest complete frame."""
 
-    def __init__(self, collect: Callable[[], bytes], *, heartbeat: float = 10.0) -> None:
+    def __init__(
+        self, collect: Callable[[], bytes], *, heartbeat: float = 10.0,
+        collect_initial: Callable[[Callable[[dict], None]], bytes] | None = None,
+    ) -> None:
+        self._collect_initial = collect_initial
         self._collect = collect
         self._heartbeat = heartbeat
         self._changed = threading.Condition()
@@ -62,6 +67,14 @@ class BoardEvents:
             self._closed = True
             self._changed.notify_all()
 
+    def _publish_progress(self, request: int, snapshot: dict) -> None:
+        body = json.dumps(snapshot, ensure_ascii=False).encode("utf-8")
+        with self._changed:
+            if request == self._request and self._subscribers and not self._closed:
+                self._frame = b"event: scan-progress\ndata: " + body + b"\n\n"
+                self._version += 1
+                self._changed.notify_all()
+
     def _sample(self) -> None:
         while True:
             with self._changed:
@@ -69,8 +82,12 @@ class BoardEvents:
                     self._running = False
                     return
                 request = self._request
+                initial = self._content is None
             try:
-                body = self._collect()
+                if initial and self._collect_initial:
+                    body = self._collect_initial(partial(self._publish_progress, request))
+                else:
+                    body = self._collect()
                 snapshot = json.loads(body)
                 delay = sample_interval(snapshot)
                 content = _content(snapshot)

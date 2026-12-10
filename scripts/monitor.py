@@ -3,7 +3,8 @@
 
 from __future__ import annotations
 
-from concurrent.futures import Future, ThreadPoolExecutor, wait
+from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed, wait
 import os
 from pathlib import Path
 import re
@@ -2358,6 +2359,7 @@ def collect_global_snapshot(
     force_refresh: bool = False,
     allow_stale_async: bool = False,
     cached_forge_only: bool = False,
+    on_progress: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """Aggregate live status snapshots across all registered repositories on this machine."""
     prelisted_worktrees: dict[str, list[dict[str, str]]] = {}
@@ -2370,7 +2372,7 @@ def collect_global_snapshot(
     registered = load_registered_repos()
     cache = forge_cache if forge_cache is not None else ForgeSnapshotCache(ttl_seconds=0.0)
 
-    def scan_rec(rec: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any] | None, str | None]:
+    def scan_rec(rec: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None]:
         repo_path = Path(rec["path"])
         try:
             snap = collect_repo_snapshot(
@@ -2385,23 +2387,46 @@ def collect_global_snapshot(
                 _prelisted_worktrees=prelisted_worktrees.get(str(repo_path.resolve())),
             )
             snap["last_seen_at"] = rec.get("last_seen_at", 0.0)
-            return rec, snap, None
+            return snap, None
         except Exception as exc:
-            return rec, None, f"[{rec['name']}] 扫描失败：{exc}"
+            return None, f"[{rec['name']}] 扫描失败：{exc}"
 
-    if len(registered) > 1:
+    if on_progress and registered:
+        completed = {}
+
+        def report() -> None:
+            ordered = [completed[i] for i in sorted(completed)]
+            snapshot = _aggregate_scans(ordered, local_only, allow_stale_async)
+            snapshot["scan_progress"] = {"done": len(ordered), "total": len(registered)}
+            on_progress(snapshot)
+
+        report()
+        with ThreadPoolExecutor(max_workers=min(6, len(registered))) as pool:
+            futures = {pool.submit(scan_rec, rec): i for i, rec in enumerate(registered)}
+            for future in as_completed(futures):
+                completed[futures[future]] = future.result()
+                report()
+        scanned = [completed[i] for i in range(len(registered))]
+    elif len(registered) > 1:
         with ThreadPoolExecutor(max_workers=min(6, len(registered))) as pool:
             scanned = list(pool.map(scan_rec, registered))
     else:
         scanned = [scan_rec(rec) for rec in registered]
 
+    return _aggregate_scans(scanned, local_only, allow_stale_async)
+
+
+def _aggregate_scans(
+    scanned: list[tuple[dict[str, Any] | None, str | None]],
+    local_only: bool, allow_stale_async: bool,
+) -> dict[str, Any]:
     repos_out: list[dict[str, Any]] = []
     all_issues: list[dict[str, Any]] = []
     all_local: list[dict[str, Any]] = []
     all_orphans: list[dict[str, Any]] = []
     extra_warnings: list[str] = []
 
-    for _, snap, err in scanned:
+    for snap, err in scanned:
         if err:
             extra_warnings.append(err)
             continue
@@ -2449,6 +2474,7 @@ def collect_scope_snapshot(
     force_refresh: bool = False,
     allow_stale_async: bool = False,
     cached_forge_only: bool = False,
+    on_progress: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """Unified snapshot entrypoint for `watch` and `board`: wraps global or single-repo view."""
     if not global_mode and root is not None:
@@ -2489,6 +2515,7 @@ def collect_scope_snapshot(
         }
     return collect_global_snapshot(
         current_cwd=root or Path.cwd(),
+        on_progress=on_progress,
         open_only=open_only,
         local_only=local_only,
         forge_cache=forge_cache,
