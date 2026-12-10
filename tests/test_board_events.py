@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from functools import partial
+import os
 import json
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -16,8 +18,9 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
+import monitor
 from board_events import BoardEvents, sample_interval
-from board_ui import BOARD_HTML, BoardRequestHandler
+from board_ui import BOARD_HTML, BoardRequestHandler, _board_snapshot
 from local_http import LocalHTTPServer
 from monitor import ForgeSnapshotCache
 
@@ -164,7 +167,9 @@ function updateConnectionBadge() { badgeWrites++; }
 function updateHeartbeatTime() {}
 function updateActivityTimes() {}
 function tr(zh) { return zh; }
-function applySnapshot(snap) { snapshots.push(snap); return true; }
+function applySnapshot(snap) { state.hasLiveSnapshot = true; snapshots.push(snap); return true; }
+function renderAll() { renderedRepos = state.snapshot.repos; }
+let renderedRepos;
 class EventSource {
   static CLOSED = 2;
   constructor(url) { assert.equal(url, "/api/events"); sources.push(this); this.readyState = 1; }
@@ -180,7 +185,15 @@ const first = sources[0];
 first.onopen();
 assert.equal(state.streamStatus, "open");
 assert.equal(state.receivedSnapshots, 0); // A cached view and an open socket have no receipts.
+const progress = {data: JSON.stringify({scan_progress: {done: 1, total: 2}, repos: ["fast"]})};
+first["scan-progress"](progress);
+assert.deepEqual(renderedRepos, ["fast"]);
+assert.deepEqual(state.scanProgress, {done: 1, total: 2});
+assert.equal(state.receivedSnapshots, 0);
 first.snapshot({data: '{"step":1,"generated_at":2}'});
+renderedRepos = null;
+first["scan-progress"](progress);
+assert.equal(renderedRepos, null);
 assert.equal(state.streamStatus, "live");
 assert.equal(state.lastSnapshotKind, "initial");
 assert.equal(state.receivedSnapshots, 1);
@@ -370,6 +383,58 @@ class EventSource {
                 feed.close()
                 server.shutdown()
                 thread.join(timeout=2)
+
+    def test_global_first_scan_streams_completed_repos_before_slow_repo(self):
+        release = threading.Event()
+        collect_repo = monitor.collect_repo_snapshot
+
+        def scan(path, **kwargs):
+            if path.name == "slow" and not release.wait(8):
+                raise TimeoutError("slow scan was never released")
+            return collect_repo(path, **kwargs)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            records = [{"name": name, "path": str(root / name)} for name in ("slow", "missing", "fast")]
+            for name in ("slow", "fast"):
+                (root / name / "TASK").mkdir(parents=True)
+            produce = partial(_board_snapshot, root, True, True, ForgeSnapshotCache())
+            feed = BoardEvents(lambda: json.dumps(produce()).encode(),
+                               collect_initial=lambda emit: json.dumps(produce(on_progress=emit)).encode())
+            handler = partial(BoardRequestHandler, cache=ForgeSnapshotCache(), root=root, global_mode=True,
+                              local_only=True, version="test", events=feed)
+            with (
+                mock.patch.dict(os.environ, {"IDD_CONFIG_DIR": tmp}),
+                mock.patch.object(monitor, "load_registered_repos", return_value=records),
+                mock.patch.object(monitor, "collect_repo_snapshot", side_effect=scan) as scanner,
+                LocalHTTPServer(("127.0.0.1", 0), handler) as server,
+            ):
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    url = f"http://127.0.0.1:{server.server_port}/api/events"
+                    with urllib.request.urlopen(url, timeout=5) as stream:
+                        while True:
+                            name, snap = read_event(stream)
+                            self.assertEqual(name, "scan-progress")
+                            if snap["scan_progress"]["done"] == 2:
+                                break
+                        self.assertEqual(snap["scan_progress"]["total"], 3)
+                        self.assertEqual([r["repo_name"] for r in snap["repos"]], ["fast"])
+                        self.assertTrue(any("[missing]" in w for w in snap["warnings"]))
+                        release.set()
+                        while name == "scan-progress":
+                            name, snap = read_event(stream)
+                        self.assertEqual(name, "snapshot")
+                        self.assertEqual([r["repo_name"] for r in snap["repos"]], ["slow", "fast"])
+                        self.assertEqual(snap["summary"]["repo_count"], 2)
+                        self.assertTrue(any("[missing]" in w for w in snap["warnings"]))
+                        self.assertEqual(scanner.call_count, 3)
+                finally:
+                    release.set()
+                    feed.close()
+                    server.shutdown()
+                    thread.join()
 
     def test_last_subscriber_stops_collection_and_resume_reads_fresh(self):
         calls = 0

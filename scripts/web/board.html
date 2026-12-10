@@ -3204,6 +3204,7 @@
         fromCache: false,
         initError: "",
         slowInit: false,
+        scanProgress: null,
         receivedSnapshots: 0,
         lastSnapshotAt: 0,
         lastSnapshotKind: "",
@@ -3812,7 +3813,10 @@
         const clock = formatClock(state.lastSnapshotAt);
         const total = tr("已收 " + count + " 次", count + " received");
         const receipt = document.getElementById("snapshot-receipt");
-        const text = total + " · " + (count ? tr("最近接收 ", "Last received ") + clock : tr("等待首份数据", "Awaiting first snapshot"));
+        const progress = state.scanProgress;
+        const text = progress
+          ? tr("已扫描 " + progress.done + "/" + progress.total + " 个仓库", "Scanned " + progress.done + "/" + progress.total + " repositories")
+          : total + " · " + (count ? tr("最近接收 ", "Last received ") + clock : tr("等待首份数据", "Awaiting first snapshot"));
         if (receipt.textContent !== text) receipt.textContent = text;
         if (received && !prefersReducedMotion()) {
           receipt.animate([{backgroundColor: "var(--green-soft)"}, {backgroundColor: "transparent"}], 800);
@@ -6987,6 +6991,7 @@
 
       function applySnapshot(nextSnap) {
         if (state.hasLiveSnapshot && nextSnap.generated_at < state.snapshot.generated_at) return false;
+        state.scanProgress = null;
         nextSnap = retainPendingRemoteRows(nextSnap, state.snapshot);
         clearTimeout(state.slowInitTimerId);
         state.slowInitTimerId = null;
@@ -7083,6 +7088,16 @@
           state.lastHeartbeatAt = Date.now() / 1000;
           updateHeartbeatTime();
         });
+        stream.addEventListener("scan-progress", event => {
+          if (state.stream !== stream || state.hasLiveSnapshot) return;
+          const partial = JSON.parse(event.data);
+          state.scanProgress = partial.scan_progress;
+          if (state.scanProgress.done && !state.fromCache) {
+            state.snapshot = partial;
+            renderAll(false);
+          }
+          updateConnectionBadge();
+        });
         stream.addEventListener("snapshot", event => {
           if (state.stream !== stream) return;
           const receivedAt = Date.now() / 1000;
@@ -7099,6 +7114,7 @@
         });
         function reportError(status, message) {
           if (state.stream !== stream) return;
+          state.scanProgress = null;
           state.streamStatus = status;
           state.initError = message;
           updateConnectionBadge();
